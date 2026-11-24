@@ -52,6 +52,9 @@ type Endpoint struct {
 	ConsecutiveFailures int
 	BackoffMultiplier   int
 	PreservePath        bool
+	// NoSticky stops sticky sessions pinning to this endpoint; requests it
+	// serves leave any existing pin in place.
+	NoSticky bool
 }
 
 func (e *Endpoint) GetURLString() string {

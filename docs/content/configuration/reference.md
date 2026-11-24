@@ -350,6 +350,7 @@ discovery:
 | `static.endpoints[].model_filter` | object | No | Model filtering for this endpoint |
 | `static.endpoints[].auth` | object | No | Outbound authentication credentials (see below) |
 | `static.endpoints[].headers` | map[string]string | No | Custom outbound headers applied on every forwarded request |
+| `static.endpoints[].sticky_sessions` | bool | No | `false` stops [sticky sessions](../concepts/sticky-sessions.md#endpoints-that-never-take-a-pin) pinning to this endpoint: requests it serves leave the existing pin in place (`X-Olla-Sticky-Session: bypass`). Unset or `true` = normal. Suited to spare or fallback endpoints |
 
 #### Endpoint Authentication (`auth:`)
 

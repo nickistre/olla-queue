@@ -210,6 +210,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			BackoffMultiplier:     1,
 			NextCheckTime:         now,
 			PreservePath:          cfg.PreservePath,
+			NoSticky:              cfg.StickySessions != nil && !*cfg.StickySessions,
 		}
 
 		if cfg.Auth != nil {

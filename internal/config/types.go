@@ -321,7 +321,12 @@ type EndpointConfig struct {
 	// Priority uses a pointer so nil means "omitted in config" rather than explicitly zero.
 	// This lets applyEndpointDefaults distinguish "user set 0" from "user said nothing",
 	// since 0 is a valid, lower-than-default priority value.
-	Priority       *int          `yaml:"priority"`
+	Priority *int `yaml:"priority"`
+	// StickySessions false keeps sticky sessions from pinning to this
+	// endpoint: a request served here leaves the conversation's pin where it
+	// was, so a spare node never takes over a primary node's KV cache.
+	// Unset or true = normal sticky behaviour.
+	StickySessions *bool         `yaml:"sticky_sessions"`
 	URL            string        `yaml:"url"`
 	Name           string        `yaml:"name"`
 	Type           string        `yaml:"type"`
