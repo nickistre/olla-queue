@@ -263,6 +263,9 @@ type ProxyConfig struct {
 	StreamBufferSize      int                  `yaml:"stream_buffer_size"`
 	MaxRetries            int                  `yaml:"max_retries"` // Deprecated: unused, set proxy.retry instead. TODO: Removal: v0.1.0
 	Retry                 RetryConfig          `yaml:"retry"`
+	// ReasoningTranslation rewrites reasoning controls into each endpoint's
+	// dialect. false forwards them exactly as the client sent them.
+	ReasoningTranslation bool `yaml:"reasoning_translation"`
 }
 
 // RetryConfig controls failover between endpoints for a single request. Only
@@ -321,15 +324,19 @@ type EndpointConfig struct {
 	// Priority uses a pointer so nil means "omitted in config" rather than explicitly zero.
 	// This lets applyEndpointDefaults distinguish "user set 0" from "user said nothing",
 	// since 0 is a valid, lower-than-default priority value.
-	Priority       *int          `yaml:"priority"`
-	URL            string        `yaml:"url"`
-	Name           string        `yaml:"name"`
-	Type           string        `yaml:"type"`
-	HealthCheckURL string        `yaml:"health_check_url"`
-	ModelURL       string        `yaml:"model_url"`
-	CheckInterval  time.Duration `yaml:"check_interval"`
-	CheckTimeout   time.Duration `yaml:"check_timeout"`
-	PreservePath   bool          `yaml:"preserve_path"`
+	Priority       *int   `yaml:"priority"`
+	URL            string `yaml:"url"`
+	Name           string `yaml:"name"`
+	Type           string `yaml:"type"`
+	HealthCheckURL string `yaml:"health_check_url"`
+	ModelURL       string `yaml:"model_url"`
+	// ReasoningDialect overrides the request shape reasoning controls are
+	// written in for this endpoint, e.g. "llamacpp" for llama-swap behind an
+	// openai-compatible type. Empty = the profile default.
+	ReasoningDialect string        `yaml:"reasoning_dialect,omitempty"`
+	CheckInterval    time.Duration `yaml:"check_interval"`
+	CheckTimeout     time.Duration `yaml:"check_timeout"`
+	PreservePath     bool          `yaml:"preserve_path"`
 }
 
 // LoggingConfig holds logging configuration

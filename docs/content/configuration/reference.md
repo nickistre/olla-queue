@@ -250,6 +250,19 @@ With sticky sessions on, a failover moves the session's pin to the endpoint that
 
 **Deprecated:** `proxy.max_retries` and `proxy.retry_backoff` are still parsed but do nothing, and Olla logs a warning at startup when either is set to a non-zero value (an explicit `0` cannot be told from unset). They are not mapped onto `proxy.retry`; set that block instead. They will be removed in v0.1.0.
 
+### Reasoning Translation {#reasoning-translation}
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `reasoning_translation` | bool | `true` | Rewrite reasoning controls (`reasoning{}`, `reasoning_effort`, `chat_template_kwargs.enable_thinking`, budget fields, `think`) into the shape each endpoint reads, per attempt. `false` forwards them exactly as sent |
+
+Each endpoint's dialect comes from its profile, an `openrouter.ai` host, or `static.endpoints[].reasoning_dialect`. See [Reasoning Translation](../concepts/reasoning-translation.md).
+
+```yaml
+proxy:
+  reasoning_translation: true
+```
+
 ### Streaming Settings
 
 | Field | Type | Default | Description |
@@ -350,6 +363,7 @@ discovery:
 | `static.endpoints[].model_filter` | object | No | Model filtering for this endpoint |
 | `static.endpoints[].auth` | object | No | Outbound authentication credentials (see below) |
 | `static.endpoints[].headers` | map[string]string | No | Custom outbound headers applied on every forwarded request |
+| `static.endpoints[].reasoning_dialect` | string | No | Shape reasoning controls are written in for this endpoint: `openrouter`, `llamacpp`, `vllm`, `sglang`, `ollama`, `lmstudio`, `openai` or `passthrough`. Unset = `openrouter` for an `openrouter.ai` host on `openai-compatible`, else the profile default. Use `llamacpp` for llama-swap behind `openai-compatible`. See [Reasoning Translation](../concepts/reasoning-translation.md) |
 
 #### Endpoint Authentication (`auth:`)
 
@@ -901,6 +915,7 @@ These control startup behaviour and are read before the YAML config is loaded.
 | `OLLA_PROXY_RETRY_ENABLED` | `proxy.retry.enabled` | `true` (default) or `false`. |
 | `OLLA_PROXY_RETRY_MAX_ATTEMPTS` | `proxy.retry.max_attempts` | Integer. `0` tries every eligible endpoint once. |
 | `OLLA_PROXY_RETRY_NON_IDEMPOTENT` | `proxy.retry.non_idempotent` | `true` (default) or `false`. |
+| `OLLA_PROXY_REASONING_TRANSLATION` | `proxy.reasoning_translation` | `true` (default) or `false`. |
 | `OLLA_PROXY_STICKY_SESSIONS_ENABLED` | `proxy.sticky_sessions.enabled` | Only the master switch is exposed. Other sticky-session fields are YAML-only. |
 
 ### Logging and Diagnostics
@@ -996,6 +1011,7 @@ proxy:
   response_header_timeout: 30s
   connection_keep_alive: 30s
   tls_handshake_timeout: 10s
+  reasoning_translation: true
   # retry:
   #   enabled: true
   #   max_attempts: 0         # 0 = every eligible endpoint once

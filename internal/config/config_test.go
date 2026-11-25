@@ -5,6 +5,9 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -1599,4 +1602,27 @@ func TestEnvOverride_ModelUnifierEnabled(t *testing.T) {
 	if cfg.ModelRegistry.EnableUnifier {
 		t.Error("OLLA_MODEL_UNIFIER_ENABLED=false did not flip ModelRegistry.EnableUnifier")
 	}
+}
+
+func TestValidate_ReasoningDialect(t *testing.T) {
+	t.Parallel()
+
+	ep := func(dialect string) EndpointConfig {
+		return EndpointConfig{Name: "ep", URL: "http://localhost:8080", Type: "llamacpp", ReasoningDialect: dialect}
+	}
+
+	cfg := DefaultConfig()
+	assert.True(t, cfg.Proxy.ReasoningTranslation, "reasoning translation defaults on")
+
+	for _, d := range []string{"", "openrouter", "llamacpp", "vllm", "sglang", "ollama", "lmstudio", "openai", "passthrough"} {
+		cfg := DefaultConfig()
+		cfg.Discovery.Static.Endpoints = []EndpointConfig{ep(d)}
+		assert.NoError(t, cfg.Validate(), d)
+	}
+
+	cfg = DefaultConfig()
+	cfg.Discovery.Static.Endpoints = []EndpointConfig{ep("llama.cpp")}
+	err := cfg.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "reasoning_dialect")
 }

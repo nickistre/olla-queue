@@ -1258,6 +1258,7 @@ func (a *Application) copyOllaHeaders(from headerGetter, to http.ResponseWriter)
 		constants.HeaderXOllaRoutingStrategy,
 		constants.HeaderXOllaRoutingDecision,
 		constants.HeaderXOllaRoutingReason,
+		constants.HeaderXOllaReasoningConflict,
 	}
 
 	for _, header := range ollaHeaders {
