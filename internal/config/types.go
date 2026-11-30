@@ -360,7 +360,11 @@ type EndpointConfig struct {
 	// Priority uses a pointer so nil means "omitted in config" rather than explicitly zero.
 	// This lets applyEndpointDefaults distinguish "user set 0" from "user said nothing",
 	// since 0 is a valid, lower-than-default priority value.
-	Priority       *int   `yaml:"priority"`
+	Priority *int `yaml:"priority"`
+	// DiscoverSlots false turns slot discovery off for this endpoint (no
+	// /running, /props or /models probes, so no external load tracking
+	// either). Unset follows proxy.queue.discover_slots.
+	DiscoverSlots  *bool  `yaml:"discover_slots"`
 	URL            string `yaml:"url"`
 	Name           string `yaml:"name"`
 	Type           string `yaml:"type"`
@@ -382,11 +386,7 @@ type EndpointConfig struct {
 	// SlotRefreshInterval overrides proxy.queue.slot_refresh_interval for
 	// this endpoint; 0 = the queue-wide value.
 	SlotRefreshInterval time.Duration `yaml:"slot_refresh_interval"`
-	// DiscoverSlots false turns slot discovery off for this endpoint (no
-	// /running, /props or /models probes, so no external load tracking
-	// either). Unset follows proxy.queue.discover_slots.
-	DiscoverSlots *bool `yaml:"discover_slots"`
-	PreservePath  bool  `yaml:"preserve_path"`
+	PreservePath        bool          `yaml:"preserve_path"`
 }
 
 // SlotGroupConfig is one capacity pool on an endpoint. A model joins the first

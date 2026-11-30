@@ -67,11 +67,11 @@ type Endpoint struct {
 	// SlotRefreshInterval overrides the queue-wide slot discovery interval;
 	// 0 = the queue-wide value.
 	SlotRefreshInterval time.Duration
-	// NoSlotDiscovery turns slot discovery off for this endpoint.
-	NoSlotDiscovery     bool
 	ConsecutiveFailures int
 	BackoffMultiplier   int
-	PreservePath        bool
+	// NoSlotDiscovery turns slot discovery off for this endpoint.
+	NoSlotDiscovery bool
+	PreservePath    bool
 }
 
 func (e *Endpoint) GetURLString() string {
