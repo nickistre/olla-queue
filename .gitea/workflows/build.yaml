@@ -5,7 +5,7 @@ name: Build container image
 # GitHub CI and release jobs (which publish to ghcr.io) never run here.
 on:
   push:
-    branches: ['feat/**']
+    branches: ['main-custom', 'feature/**']
   workflow_dispatch:
 
 # Only one run per branch at a time; a newer push supersedes the build.
@@ -82,7 +82,7 @@ jobs:
         with:
           images: ${{ vars.registry }}/${{ gitea.repository }}
           # latest follows the repo's default branch (currently
-          # feat/request-queue); sha- tags are for pinning a deployment.
+          # main-custom); sha- tags are for pinning a deployment.
           tags: |
             type=ref,event=branch
             type=sha,prefix=sha-
