@@ -54,11 +54,17 @@ func TestBuildQueueSummary(t *testing.T) {
 		t.Fatal("queue disabled: summary must be absent")
 	}
 	on := &Application{queueStatsFn: func() *balancer.QueueStats {
-		return &balancer.QueueStats{Enabled: true, Depth: 4, MaxSize: 10, WaitTotalMs: 1500, WaitsCompleted: 3, MinWaitMs: 100, MaxWaitMs: 900}
+		return &balancer.QueueStats{
+			Enabled: true, Depth: 4, MaxSize: 10, WaitTotalMs: 1500, WaitsCompleted: 3, MinWaitMs: 100, MaxWaitMs: 900,
+			Enqueued: 12, Overflowed: 2, Cancelled: 1, TimedOut: 3, RejectedFull: 5,
+		}
 	}}
 	s := on.buildQueueSummary()
 	if s == nil || s.Depth != 4 || s.WaitTotalMs != 1500 || s.WaitsCompleted != 3 || s.MinWaitMs != 100 || s.MaxWaitMs != 900 {
 		t.Fatalf("summary = %+v", s)
+	}
+	if s.Enqueued != 12 || s.Overflowed != 2 || s.Cancelled != 1 || s.TimedOut != 3 || s.RejectedFull != 5 {
+		t.Fatalf("summary counters = %+v", s)
 	}
 }
 
@@ -71,6 +77,11 @@ func TestHashStatusResponse_QueueChangesETag(t *testing.T) {
 	}
 	if hashStatusResponse(&idle) == hashStatusResponse(&busy) {
 		t.Fatal("a change in queue depth must change the ETag")
+	}
+	for name, q := range map[string]QueueSummary{"enqueued": {Enqueued: 1}, "overflowed": {Overflowed: 1}, "cancelled": {Cancelled: 1}} {
+		if hashStatusResponse(&idle) == hashStatusResponse(&StatusResponse{Queue: &q}) {
+			t.Fatalf("a change in %s must change the ETag", name)
+		}
 	}
 }
 

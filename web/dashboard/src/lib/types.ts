@@ -88,6 +88,14 @@ export interface QueueSummary {
   min_wait_ms: number;
   max_wait_ms: number;
   waits_completed: number;
+  // Requests that waited in the queue. Queue-full rejections never entered
+  // it, so they are not counted here. Optional: older builds omit them.
+  enqueued?: number;
+  // Also counts requests sent straight to an overflow endpoint without
+  // waiting, so it is not a subset of enqueued.
+  overflowed?: number;
+  // Clients that left while waiting.
+  cancelled?: number;
   timed_out: number;
   rejected_full: number;
   depth: number;

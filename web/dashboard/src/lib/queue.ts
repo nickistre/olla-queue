@@ -121,6 +121,36 @@ export function slotStatus(
   return { status: 'Available', reason: 'A slot is free' };
 }
 
+/** Fleet-wide slot use for the Queue panel's summary tile. Endpoint-level
+ *  figures, so a slot group's slots are not counted twice. Offline endpoints
+ *  are left out of the totals: their free slots can't take anything. Full
+ *  and cold count table lines, matching the statuses shown there. */
+export interface FleetSlots {
+  in_use: number;
+  external: number;
+  slots: number;
+  full: number;
+  cold: number;
+  offline: number;
+}
+
+export function fleetSlots(endpoints: QueueEndpointStats[]): FleetSlots {
+  const out: FleetSlots = { in_use: 0, external: 0, slots: 0, full: 0, cold: 0, offline: 0 };
+  for (const e of endpoints) {
+    const lines = slotLines(e);
+    if (lines.some((l) => l.status === 'Offline')) {
+      out.offline++;
+      continue;
+    }
+    out.in_use += e.in_use;
+    out.external += e.external;
+    out.slots += e.slots;
+    out.full += lines.filter((l) => l.status === 'Busy').length;
+    out.cold += lines.filter((l) => l.status === 'Cold').length;
+  }
+  return out;
+}
+
 /** The table rows for an endpoint: one per slot group, plus one for any
  *  models outside every group; a single endpoint-wide row without groups. */
 export function slotLines(e: QueueEndpointStats): SlotLine[] {

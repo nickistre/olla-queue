@@ -340,7 +340,7 @@
           sub="in flight right now"
         />
         {#if q}
-          <StatTile label="Queued requests">
+          <StatTile label="Waiting now">
             {#snippet children()}
               <button
                 class="tile-link"
@@ -350,7 +350,7 @@
               >{fmtInt(q.depth)}<span class="unit">/ {fmtInt(q.max_size)}</span></button>
             {/snippet}
             {#snippet subSnippet()}
-              peak {fmtInt(q.peak_depth)}{#if q.timed_out + q.rejected_full > 0}{' · '}{fmtInt(q.timed_out + q.rejected_full)} turned away{/if}
+              peak {fmtInt(q.peak_depth)}
             {/snippet}
           </StatTile>
           <StatTile label="Queue avg wait">
@@ -370,6 +370,19 @@
             {sys.version} · <span title={sys.commit}>{shortCommit(sys.commit)}</span>
           {/snippet}
         </StatTile>
+        {#if q}
+          <StatTile label="Queued requests" value={fmtInt(q.enqueued ?? 0)}>
+            {#snippet subSnippet()}
+              <span
+                title="Requests sent to an overflow endpoint (queue_after) since boot. Includes ones sent there at once, without waiting, when no other endpoint for them was up"
+                >{fmtInt(q.overflowed ?? 0)} overflowed</span
+              >{' · '}<span
+                title="Timed out in the queue, or rejected because it was full. Queue-full rejections never entered the queue, so they are not in the count above"
+                >{fmtInt(q.timed_out + q.rejected_full)} turned away</span
+              >{' · '}<span title="Clients that disconnected while waiting">{fmtInt(q.cancelled ?? 0)} left</span>
+            {/snippet}
+          </StatTile>
+        {/if}
         <StatTile
           label="Total failures"
           value={fmtInt(sys.total_failures)}

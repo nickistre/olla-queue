@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { queueRows, fmtClockTime, slotFillPct, slotLines, slotStatus, slotStatusRank } from './queue';
+import { queueRows, fleetSlots, fmtClockTime, slotFillPct, slotLines, slotStatus, slotStatusRank } from './queue';
 import { parseQueue } from './runtime';
 import type { QueueEndpointStats, QueueWaiter } from './types';
 
@@ -165,5 +165,35 @@ describe('slotLines', () => {
       ['gpu', 'Busy', ['qwen']],
       ['ungrouped', 'Available', ['tiny']],
     ]);
+  });
+});
+
+describe('fleetSlots', () => {
+  it('sums endpoint slots, ours and other clients', () => {
+    const f = fleetSlots([endpoint({ slots: 4, in_use: 1, external: 1 }), endpoint({ url: 'http://b:1', slots: 2, in_use: 2 })]);
+    expect(f).toEqual({ in_use: 3, external: 1, slots: 6, full: 1, cold: 0, offline: 0 });
+  });
+
+  it('leaves offline endpoints out of the totals and counts them apart', () => {
+    const f = fleetSlots([endpoint({ slots: 4, in_use: 1 }), endpoint({ url: 'http://b:1', slots: 8, in_use: 0, down: true })]);
+    expect(f).toMatchObject({ slots: 4, in_use: 1, offline: 1 });
+  });
+
+  it('counts full and cold per slot group, without counting group slots twice', () => {
+    const f = fleetSlots([
+      endpoint({
+        slots: 5,
+        in_use: 1,
+        groups: [
+          { name: 'gpu', slot_source: 'config', state: 'loaded', slots: 1, in_use: 1, external: 0 },
+          { name: 'embed', slot_source: 'discovered', state: 'cold', slots: 4, in_use: 0, external: 0 },
+        ],
+      }),
+    ]);
+    expect(f).toEqual({ in_use: 1, external: 0, slots: 5, full: 1, cold: 1, offline: 0 });
+  });
+
+  it('is all zeros with no endpoints', () => {
+    expect(fleetSlots([])).toEqual({ in_use: 0, external: 0, slots: 0, full: 0, cold: 0, offline: 0 });
   });
 });

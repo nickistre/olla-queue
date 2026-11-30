@@ -235,14 +235,14 @@ curl http://localhost:40114/internal/stats/queue | jq
 - the endpoint its sticky session is pinned to, if any
 - when it entered the queue
 
-The client IP honours `X-Forwarded-For` / `X-Real-IP` only from `server.rate_limits.trusted_proxy_cidrs` when `trust_proxy_headers` is on. Otherwise it is the connecting address. `/internal/status` carries a small `queue` summary (depth, peak, max size, wait counters) while the queue is on.
+The client IP honours `X-Forwarded-For` / `X-Real-IP` only from `server.rate_limits.trusted_proxy_cidrs` when `trust_proxy_headers` is on. Otherwise it is the connecting address. `/internal/status` carries a small `queue` summary (depth, peak, max size, wait counters, and the enqueued, overflowed, left, timed-out and queue-full counts) while the queue is on.
 
 ### Dashboard
 
 While the queue is on, the dashboard at `/internal/ui/` shows it in three places:
 - **Activity chart:** a dashed queue-depth line, with the current depth in the readout.
-- **Overview tiles:** "Queued requests" (depth against `max_size`), and "Queue avg wait" and "Queue wait range" (min–max), which match "Avg latency" and "Latency range". Both cover every wait since startup, including requests that timed out or whose client left while waiting.
-- **Queue tab:** the waiting requests and each endpoint's slot usage, including where its limit came from and each model's use against its own limit. An endpoint with slot groups gets one row per group, labelled `endpoint (group)`, plus an `endpoint (ungrouped)` row for models outside every group. Each row has a status:
+- **Overview tiles:** "Waiting now" (depth against `max_size`), "Queue avg wait" and "Queue wait range" (min–max), which match "Avg latency" and "Latency range". Both cover every wait since startup, including requests that timed out or whose client left while waiting. "Queued requests" counts every request that waited in the queue since startup, with how many overflowed, were turned away (timed out, or rejected because the queue was full) and left. Queue-full rejections never entered the queue, so they are not in the count. Overflowed also counts requests sent straight to an overflow endpoint without waiting.
+- **Queue tab:** summary tiles, including "Slots in use" (slots taken across every online endpoint, by Olla and by other clients, with how many rows are full or cold) and "Lost" (queued requests dropped because every endpoint they could use went offline). Below them, the waiting requests and each endpoint's slot usage, including where its limit came from and each model's use against its own limit. An endpoint with slot groups gets one row per group, labelled `endpoint (group)`, plus an `endpoint (ungrouped)` row for models outside every group. Each row has a status:
   - **Available**: a slot is free.
   - **Busy**: every slot is taken, or, for a group, the endpoint's `max_concurrent` is reached. New requests wait.
   - **Cold**: no model in the group is loaded, so the next request loads one, perhaps by swapping another out.

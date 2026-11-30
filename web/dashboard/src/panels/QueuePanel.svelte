@@ -7,6 +7,7 @@
   import { fmtInt, fmtMs, fmtDuration } from '../lib/format';
   import {
     queueRows,
+    fleetSlots,
     fmtClockTime,
     slotFillPct,
     slotLines,
@@ -37,6 +38,9 @@
   // Overflow endpoints (queue_after), plus any that took requests before a
   // config change dropped their delay. The tile only shows when there are any.
   const overflowEps = $derived((data?.endpoints ?? []).filter((e) => e.queue_after_seconds > 0 || e.overflowed > 0));
+  // Tells capacity-bound waits (every slot taken) from ones held back by
+  // routing rules (sticky hold, overflow delay, cold models) at a glance.
+  const fleet = $derived(fleetSlots(data?.endpoints ?? []));
 
   // Waiting requests: position order by default, which is also dispatch
   // order apart from skip-ahead for requests whose endpoints are all busy.
@@ -167,7 +171,7 @@
   {#if loading}
     <div class="section">
       <div class="tile-grid">
-        {#each Array(5) as _, i}<div class="skeleton tile-skel"></div>{/each}
+        {#each Array(7) as _, i}<div class="skeleton tile-skel"></div>{/each}
       </div>
     </div>
   {:else if data && !enabled}
@@ -183,6 +187,18 @@
         <StatTile label="Waiting now" sub="peak {fmtInt(data.peak_depth)} since boot">
           {#snippet children()}
             {fmtInt(data.depth)}<span class="unit">/ {fmtInt(data.max_size)}</span>
+          {/snippet}
+        </StatTile>
+        <StatTile label="Slots in use">
+          {#snippet children()}
+            {#if fleet.slots > 0}
+              {fmtInt(fleet.in_use)}{#if fleet.external > 0}<span class="external" title="Busy with traffic that did not come through this Olla">+{fmtInt(fleet.external)}</span>{/if}<span class="unit">/ {fmtInt(fleet.slots)}</span>
+            {:else}<span class="dash">—</span>{/if}
+          {/snippet}
+          {#snippet subSnippet()}
+            <span title="Endpoint slots across every online endpoint. Full and cold count rows of the Endpoint slots table"
+              >{fmtInt(fleet.full)} full · {fmtInt(fleet.cold)} cold{#if fleet.offline > 0}{' · '}{fmtInt(fleet.offline)} offline{/if}</span
+            >
           {/snippet}
         </StatTile>
         <StatTile label="Oldest waiting">
@@ -217,6 +233,16 @@
         <StatTile label="Turned away" value={fmtInt(data.timed_out + data.rejected_full)}>
           {#snippet subSnippet()}
             {fmtInt(data.timed_out)} timed out · {fmtInt(data.rejected_full)} queue full{#if data.cancelled > 0}{' · '}{fmtInt(data.cancelled)} left{/if}
+          {/snippet}
+        </StatTile>
+        <StatTile label="Lost">
+          {#snippet children()}
+            <span title="Queued requests dropped because every endpoint they could use went offline while they waited"
+              >{fmtInt(data.failed)}</span
+            >
+          {/snippet}
+          {#snippet subSnippet()}
+            {fmtInt(data.cancelled)} left · {fmtInt(data.timed_out)} timed out
           {/snippet}
         </StatTile>
       </div>

@@ -132,7 +132,7 @@ describe('QueuePanel per-model slots', () => {
 describe('QueuePanel outside traffic', () => {
   it('marks slots held by other clients on the endpoint row', async () => {
     await renderWith(busy, () => expect(queue.data?.endpoints?.[0]?.external).toBe(1));
-    const cell = document.querySelector('.external[title]');
+    const cell = document.querySelector('table .external[title]');
     expect(cell?.textContent).toBe('+1');
     expect(cell?.getAttribute('title')).toContain('did not come through this Olla');
     const qwen = [...document.querySelectorAll('.model-slot')].find((p) => p.textContent?.includes('qwen3:8b'));
@@ -250,5 +250,34 @@ describe('QueuePanel stage 2 tags', () => {
     expect(rows[1].querySelector('.tag-grace')?.getAttribute('title')).toContain('3s');
     expect(rows[0].querySelector('.tag-grace')).toBeNull();
     expect(document.body.textContent).toContain('sticky 4 kept / 1 moved');
+  });
+});
+
+const tileByLabel = (label: string) =>
+  [...document.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent?.trim() === label);
+const flat = (el: Element | undefined) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+describe('QueuePanel summary tiles', () => {
+  it('shows slots in use across the fleet, with full and cold counts', async () => {
+    await renderWith(taki, () => expect(queue.data?.endpoints?.[0]?.name).toBe('Taki'));
+    const tile = tileByLabel('Slots in use');
+    expect(flat(tile?.querySelector('.value') ?? undefined)).toBe('1/ 5');
+    // taki-gpu is full (1/1, config); taki-embeddings has free slots and is loaded.
+    expect(flat(tile?.querySelector('.sub') ?? undefined)).toBe('1 full · 0 cold');
+  });
+
+  it('marks other clients\' slots and leaves offline endpoints out', async () => {
+    const down = { ...busy.endpoints[0], name: 'spare', url: 'http://spare:1', down: true, slots: 8 };
+    await renderWith({ ...busy, endpoints: [busy.endpoints[0], down] }, () => expect(queue.data?.endpoints?.length).toBe(2));
+    const tile = tileByLabel('Slots in use');
+    expect(flat(tile?.querySelector('.value') ?? undefined)).toBe('2+1/ 5');
+    expect(flat(tile?.querySelector('.sub') ?? undefined)).toContain('1 offline');
+  });
+
+  it('counts requests lost to endpoints going offline', async () => {
+    await renderWith({ ...busy, failed: 3, cancelled: 2 }, () => expect(queue.data?.failed).toBe(3));
+    const tile = tileByLabel('Lost');
+    expect(flat(tile?.querySelector('.value') ?? undefined)).toBe('3');
+    expect(flat(tile?.querySelector('.sub') ?? undefined)).toBe('2 left · 1 timed out');
   });
 });

@@ -62,6 +62,7 @@ describe('Overview queue tiles', () => {
     component = mount(OverviewPanel, { target: document.body });
     await load(undefined);
     expect(tileLabels()).not.toContain('Queued requests');
+    expect(tileLabels()).not.toContain('Waiting now');
     expect(tileLabels()).not.toContain('Queue avg wait');
     expect(tileLabels()).not.toContain('Queue wait range');
   });
@@ -70,10 +71,10 @@ describe('Overview queue tiles', () => {
     component = mount(OverviewPanel, { target: document.body });
     await load({ depth: 3, peak_depth: 4, max_size: 50, wait_total_ms: 6000, waits_completed: 4, min_wait_ms: 250, max_wait_ms: 3000, timed_out: 1, rejected_full: 1 });
 
-    const queued = tile('Queued requests');
-    expect(queued?.querySelector('.value')?.textContent).toContain('3');
-    expect(queued?.querySelector('.value')?.textContent).toContain('/ 50');
-    expect(queued?.querySelector('.sub')?.textContent).toContain('2 turned away');
+    const waiting = tile('Waiting now');
+    expect(waiting?.querySelector('.value')?.textContent).toContain('3');
+    expect(waiting?.querySelector('.value')?.textContent).toContain('/ 50');
+    expect(waiting?.querySelector('.sub')?.textContent?.trim()).toBe('peak 4');
     expect(tile('Queue avg wait')?.querySelector('.value')?.textContent?.trim()).toBe('1.5s');
     expect(tile('Queue avg wait')?.querySelector('.sub')?.textContent).toContain('across 4 queued requests');
     expect(tile('Queue wait range')?.querySelector('.value')?.textContent?.trim()).toBe(`${fmtMs(250)}–${fmtMs(3000)}`);
@@ -85,5 +86,26 @@ describe('Overview queue tiles', () => {
     expect(tile('Queue avg wait')?.querySelector('.value')?.textContent?.trim()).toBe('—');
     expect(tile('Queue wait range')?.querySelector('.value')?.textContent?.trim()).toBe('—');
     expect(tile('Queue avg wait')?.querySelector('.sub')?.textContent).toContain('nothing queued yet');
+  });
+
+  it('count every request that queued, with overflowed, turned away and left beneath', async () => {
+    component = mount(OverviewPanel, { target: document.body });
+    await load({
+      depth: 1, peak_depth: 4, max_size: 50, wait_total_ms: 6000, waits_completed: 4, min_wait_ms: 250, max_wait_ms: 3000,
+      enqueued: 1284, overflowed: 12, cancelled: 3, timed_out: 5, rejected_full: 2,
+    });
+    const queued = tile('Queued requests');
+    expect(queued?.querySelector('.value')?.textContent?.trim()).toBe('1,284');
+    expect(queued?.querySelector('.sub')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('12 overflowed · 7 turned away · 3 left');
+    // Sits right after Total requests.
+    const labels = tileLabels();
+    expect(labels[labels.indexOf('Total requests') + 1]).toBe('Queued requests');
+  });
+
+  it('reads zero for counters an older build leaves out', async () => {
+    component = mount(OverviewPanel, { target: document.body });
+    await load({ depth: 0, peak_depth: 0, max_size: 50, wait_total_ms: 0, waits_completed: 0, min_wait_ms: 0, max_wait_ms: 0, timed_out: 0, rejected_full: 0 });
+    expect(tile('Queued requests')?.querySelector('.value')?.textContent?.trim()).toBe('0');
+    expect(tile('Queued requests')?.querySelector('.sub')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('0 overflowed · 0 turned away · 0 left');
   });
 });

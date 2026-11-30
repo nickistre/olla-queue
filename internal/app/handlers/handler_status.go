@@ -129,11 +129,18 @@ type QueueSummary struct {
 	MinWaitMs      float64 `json:"min_wait_ms"`
 	MaxWaitMs      float64 `json:"max_wait_ms"`
 	WaitsCompleted uint64  `json:"waits_completed"`
-	TimedOut       uint64  `json:"timed_out"`
-	RejectedFull   uint64  `json:"rejected_full"`
-	Depth          int     `json:"depth"`
-	PeakDepth      int     `json:"peak_depth"`
-	MaxSize        int     `json:"max_size"`
+	// Enqueued counts requests that waited in the queue. Queue-full
+	// rejections never entered it, so they are not in it.
+	Enqueued uint64 `json:"enqueued"`
+	// Overflowed also counts requests sent straight to an overflow endpoint
+	// without waiting, so it is not a subset of Enqueued.
+	Overflowed   uint64 `json:"overflowed"`
+	Cancelled    uint64 `json:"cancelled"`
+	TimedOut     uint64 `json:"timed_out"`
+	RejectedFull uint64 `json:"rejected_full"`
+	Depth        int    `json:"depth"`
+	PeakDepth    int    `json:"peak_depth"`
+	MaxSize      int    `json:"max_size"`
 }
 
 type statusSnapshot struct {
@@ -215,6 +222,9 @@ func (a *Application) buildQueueSummary() *QueueSummary {
 		MinWaitMs:      qs.MinWaitMs,
 		MaxWaitMs:      qs.MaxWaitMs,
 		WaitsCompleted: qs.WaitsCompleted,
+		Enqueued:       qs.Enqueued,
+		Overflowed:     qs.Overflowed,
+		Cancelled:      qs.Cancelled,
 		TimedOut:       qs.TimedOut,
 		RejectedFull:   qs.RejectedFull,
 	}
@@ -672,6 +682,9 @@ func hashStatusResponse(resp *StatusResponse) string {
 		hashEtagInt64(h, int64(q.MaxWaitMs))
 		hashEtagInt64(h, int64(q.TimedOut))
 		hashEtagInt64(h, int64(q.RejectedFull))
+		hashEtagInt64(h, int64(q.Enqueued))
+		hashEtagInt64(h, int64(q.Overflowed))
+		hashEtagInt64(h, int64(q.Cancelled))
 	} else {
 		hashEtagInt64(h, 0)
 	}
