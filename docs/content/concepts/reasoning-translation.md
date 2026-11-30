@@ -1,6 +1,6 @@
 ---
 title: Reasoning Translation - Thinking Controls Across Backends
-description: How Olla rewrites reasoning (thinking) parameters into the shape each backend understands, including on retries and failover to a different backend type.
+description: How Olla rewrites reasoning (thinking) parameters into the shape each backend understands, including on retries and overflow to a different backend type.
 keywords: olla reasoning, reasoning_effort, enable_thinking, openrouter reasoning, llama.cpp thinking, vllm thinking budget, ollama think
 ---
 
@@ -17,7 +17,7 @@ keywords: olla reasoning, reasoning_effort, enable_thinking, openrouter reasonin
 
 Every backend reads its thinking controls from a different place. OpenRouter wants a `reasoning` object, llama.cpp reads `reasoning_effort`, `chat_template_kwargs.enable_thinking` and `reasoning_budget_tokens`, vLLM and SGLang have their own budget fields, and Ollama's native API uses `think`. A request written for one backend is silently ignored by another.
 
-That matters most when a request can land on more than one kind of backend, for example a local llama.cpp fleet with OpenRouter as a lower-priority fallback. Olla accepts any of these input shapes, works out one intended setting, and writes it in the shape the chosen endpoint reads. This happens on every attempt, so a retry or failover onto a different backend type is rendered again from the client's original request.
+That matters most when a request can land on more than one kind of backend, for example a local llama.cpp fleet with OpenRouter as a [`queue_after` overflow endpoint](request-queue.md#overflow-endpoints). Olla accepts any of these input shapes, works out one intended setting, and writes it in the shape the chosen endpoint reads. This happens on every attempt, so a retry or overflow onto a different backend type is rendered again from the client's original request.
 
 ## What the client can set
 
@@ -98,16 +98,17 @@ discovery:
         url: http://192.168.0.11:9292
         type: openai-compatible
         reasoning_dialect: llamacpp    # llama-swap runs llama.cpp underneath
-      - name: openrouter-fallback
+      - name: openrouter-overflow
         url: https://openrouter.ai/api
         type: openai-compatible        # openrouter.ai host selects openrouter
-        priority: 10                   # used when the local nodes are down
+        queue_after: 20s
+        sticky_sessions: false
         auth:
           type: bearer
           token: "${OPENROUTER_API_KEY}"
 ```
 
-A client sending `{"reasoning_effort": "high"}` reaches `gpu-box` as `reasoning_effort: "high"` with `enable_thinking: true`, and if it fails over reaches OpenRouter as `reasoning: {effort: "high", enabled: true}`.
+A client sending `{"reasoning_effort": "high"}` reaches `gpu-box` as `reasoning_effort: "high"` with `enable_thinking: true`, and if it overflows reaches OpenRouter as `reasoning: {effort: "high", enabled: true}`.
 
 ## Turning it off
 

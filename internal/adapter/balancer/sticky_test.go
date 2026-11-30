@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jellydator/ttlcache/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thushan/olla/internal/config"
@@ -604,7 +603,7 @@ func TestStickySessionWrapper_NoStickyKeepsExistingPin(t *testing.T) {
 	assert.Equal(t, "bypass", outcome.Result)
 	assert.Equal(t, "session_header", outcome.Source)
 
-	pin, ok := stickyPin(w, "conv-1")
+	pin, ok := w.Peek("conv-1")
 	require.True(t, ok)
 	assert.Equal(t, local.URLString, pin, "the pin must stay on the local endpoint")
 
@@ -627,7 +626,7 @@ func TestStickySessionWrapper_NoStickyCreatesNoPin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "bypass", outcome.Result)
 
-	_, ok := stickyPin(w, "conv-2")
+	_, ok := w.Peek("conv-2")
 	assert.False(t, ok, "a NoSticky endpoint must not be pinned")
 }
 
@@ -648,13 +647,4 @@ func TestStickySessionWrapper_StalePinToNoStickyIsNotAHit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ep.URLString, chosen.URLString)
 	assert.Equal(t, "bypass", outcome.Result)
-}
-
-// stickyPin reads key's pin without sliding its TTL.
-func stickyPin(w *StickySessionWrapper, key string) (string, bool) {
-	item := w.store.Get(key, ttlcache.WithDisableTouchOnHit[string, string]())
-	if item == nil {
-		return "", false
-	}
-	return item.Value(), true
 }

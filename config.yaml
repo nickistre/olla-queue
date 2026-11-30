@@ -153,14 +153,16 @@ discovery:
         health_check_url: "/health"
         check_interval: 5s
         check_timeout: 2s
-      # Fall back to OpenRouter for a local llama.cpp fleet.
+      # Overflow to OpenRouter for a local llama.cpp fleet (needs proxy.queue).
       # The openrouter.ai host selects the OpenRouter reasoning dialect, so
       # reasoning_effort sent for llama.cpp arrives as reasoning: {effort}.
       #
       # - url: "https://openrouter.ai/api"
-      #   name: "openrouter-fallback"
+      #   name: "openrouter-overflow"
       #   type: "openai-compatible"
       #   priority: 10
+      #   queue_after: 20s
+      #   sticky_sessions: false
       #   auth:
       #     type: bearer
       #     token: "${OPENROUTER_API_KEY}"
