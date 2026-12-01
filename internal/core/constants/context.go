@@ -53,6 +53,9 @@ const (
 	// ContextQueueRefreshKey carries a domain.QueueRefresher so a queued
 	// request can pick up backends that recover while it waits.
 	ContextQueueRefreshKey = contextKey("queue-refresh")
+	// ContextInputCountKey carries an int, the inputs in an embeddings batch, set only when
+	// above 1. The queue weighs the request by it on llama.cpp, which runs a slot per input.
+	ContextInputCountKey = contextKey("input-count")
 
 	// ContextModelAliasMapKey stores a map[string]string of endpoint URL → actual model name
 	// when a model alias is resolved, allowing the proxy to rewrite the model name in the

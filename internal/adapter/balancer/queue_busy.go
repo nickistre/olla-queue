@@ -40,8 +40,22 @@ const (
 type BackendBusy struct {
 	Models map[string]int
 	Total  int
-	Valid  bool
+	// Unit says what Total and Models count, so ObserveBusy subtracts this
+	// Olla's share in the same terms.
+	Unit  busyUnit
+	Valid bool
 }
+
+// busyUnit is what a busy reading counts. A llama.cpp embeddings batch runs
+// one slot per input, so slots and requests differ.
+type busyUnit int
+
+const (
+	// busyUnitSlots: llama.cpp /slots, busy slots.
+	busyUnitSlots busyUnit = iota
+	// busyUnitRequests: llama-swap's inflight feed, one entry per request.
+	busyUnitRequests
+)
 
 // BusyTracker watches how busy discovered backends are, so the queue can tell
 // slots taken by traffic that never passed through this Olla - another Olla
@@ -167,11 +181,11 @@ func (t *BusyTracker) pollSlots(tg busyTarget) {
 			t.sink(tg.ep, BackendBusy{})
 			return
 		}
-		t.sink(tg.ep, BackendBusy{Valid: true, Total: n})
+		t.sink(tg.ep, BackendBusy{Valid: true, Total: n, Unit: busyUnitSlots})
 		return
 	}
 
-	b := BackendBusy{Valid: true, Models: make(map[string]int, len(tg.models))}
+	b := BackendBusy{Valid: true, Unit: busyUnitSlots, Models: make(map[string]int, len(tg.models))}
 	for _, m := range tg.models {
 		n, err := t.readSlots(ctx, tg.ep, "/slots?autoload=false&model="+url.QueryEscape(m))
 		if err != nil {
@@ -350,7 +364,7 @@ func (f *inflightFeed) apply(payload []byte) (BackendBusy, bool) {
 	if !f.synced {
 		return BackendBusy{}, false
 	}
-	b := BackendBusy{Valid: true, Models: make(map[string]int)}
+	b := BackendBusy{Valid: true, Unit: busyUnitRequests, Models: make(map[string]int)}
 	for _, model := range f.byID {
 		b.Total++
 		if model != "" {

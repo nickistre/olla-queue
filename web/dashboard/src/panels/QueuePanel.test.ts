@@ -140,6 +140,28 @@ describe('QueuePanel outside traffic', () => {
   });
 });
 
+describe('QueuePanel embeddings batch', () => {
+  it('says how many requests hold the slots Olla has in use', async () => {
+    const embed = {
+      name: 'cluster-embeddings',
+      url: 'http://embed:8080',
+      slot_source: 'discovered',
+      slots: 4,
+      in_use: 4,
+      requests: 1,
+      external: 0,
+      health: 'healthy',
+      down: false,
+      models: [],
+      groups: [],
+    };
+    await renderWith({ ...busy, endpoints: [embed] }, () => expect(queue.data?.endpoints?.[0]?.requests).toBe(1));
+    const cell = [...document.querySelectorAll('td[title]')].find((td) => td.getAttribute('title')?.includes('slots in use by Olla'));
+    expect(cell?.getAttribute('title')).toBe('4 of 4 slots in use by Olla (1 requests)');
+    expect(cell?.querySelector('.external')).toBeNull();
+  });
+});
+
 // The Taki layout: one line per slot group beside the endpoint name, each with
 // its own status and slots.
 const taki = {

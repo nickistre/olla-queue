@@ -40,6 +40,11 @@ type RequestProfile struct {
 
 	RequestType     RequestType // Chat, completion, embedding, etc.
 	EstimatedTokens int         // For capacity planning
+	// InputCount is how many inputs the body's top-level "input" carries: an array's length
+	// when it holds strings or token arrays, 1 for any other present value, 0 when absent.
+	// llama.cpp spreads one embeddings request across a slot per input, so the queue weighs
+	// the request by it.
+	InputCount int
 
 	RequiresFunctionCall bool
 	RequiresVision       bool

@@ -181,6 +181,14 @@ func (d *SlotDiscoverer) ModelSlots(ep *domain.Endpoint, model string) (int, boo
 	return 0, false
 }
 
+// BackendKind is the kind discovery identified ep as (backendLlamaCpp,
+// backendRouter or backendLlamaSwap), or "" when it has not.
+func (d *SlotDiscoverer) BackendKind(ep *domain.Endpoint) string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.discovered[ep.URLString].kind
+}
+
 // ModelState implements SlotResolver. A single-model llama.cpp server serves
 // whatever it was started with, so it always counts as loaded; on a
 // multi-model node a model is loaded only if discovery saw it ready.

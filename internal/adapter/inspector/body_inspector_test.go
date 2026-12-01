@@ -1044,3 +1044,83 @@ func TestBodyInspector_PreserveAliasCase(t *testing.T) {
 		}
 	}
 }
+
+// largeEmbeddingBody builds an embeddings body over MaxBodySize with n inputs, so it takes the
+// streaming path. The model comes first, so a scan that stopped at the model would miss input.
+func largeEmbeddingBody(n int) string {
+	var b strings.Builder
+	b.WriteString(`{"model":"nomic-embed-text","input":[`)
+	text := strings.Repeat("x", MaxBodySize/n+64)
+	for i := range n {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`"` + text + `"`)
+	}
+	b.WriteString(`],"encoding_format":"float"}`)
+	return b.String()
+}
+
+func TestBodyInspector_InputCount(t *testing.T) {
+	t.Parallel()
+	log, _, err := logger.New(&logger.Config{Level: "debug", PrettyLogs: false})
+	require.NoError(t, err)
+	bi, err := NewBodyInspector(&mockStyledLogger{underlying: log})
+	require.NoError(t, err)
+
+	large := largeEmbeddingBody(300)
+	require.Greater(t, len(large), MaxBodySize)
+
+	for _, tt := range []struct {
+		name  string
+		body  string
+		model string
+		want  int
+	}{
+		{"string input", `{"model":"m","input":"hello"}`, "m", 1},
+		{"array of strings", `{"model":"m","input":["a","b","c"]}`, "m", 3},
+		{"array of token arrays", `{"model":"m","input":[[1,2,3],[4,5],[6]]}`, "m", 3},
+		{"flat token array is one input", `{"model":"m","input":[1,2,3,4]}`, "m", 1},
+		{"array of objects is one request", `{"model":"m","input":[{"role":"user","content":"hi"},{"role":"user","content":"yo"}]}`, "m", 1},
+		{"missing input", `{"model":"m","messages":[]}`, "m", 0},
+		{"large body with 300 inputs", large, "nomic-embed-text", 300},
+		{"large body with input before model", `{"input":["a","b"],"pad":"` + strings.Repeat("p", MaxBodySize) + `","model":"m"}`, "m", 2},
+		{"large body with token arrays", `{"model":"m","input":[[1,2],[3]],"pad":"` + strings.Repeat("p", MaxBodySize) + `"}`, "m", 2},
+		{"large flat token array", `{"model":"m","input":[1,2,3],"pad":"` + strings.Repeat("p", MaxBodySize) + `"}`, "m", 1},
+		{"large chat body has no input", `{"model":"m","messages":[{"role":"user","content":"` + strings.Repeat("A", MaxBodySize) + `"}]}`, "m", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := &http.Request{Body: io.NopCloser(strings.NewReader(tt.body)), Header: make(http.Header), ContentLength: int64(len(tt.body))}
+			req.Header.Set("Content-Type", "application/json")
+			profile := domain.NewRequestProfile("/v1/embeddings")
+
+			require.NoError(t, bi.Inspect(t.Context(), req, profile))
+			assert.Equal(t, tt.want, profile.InputCount)
+			assert.Equal(t, tt.model, profile.ModelName)
+
+			got, err := io.ReadAll(req.Body)
+			require.NoError(t, err)
+			assert.True(t, tt.body == string(got), "body must be restored byte-for-byte")
+		})
+	}
+}
+
+// A large chat body names its model before a huge messages array; the scan must still stop
+// there rather than read the whole body looking for an input field it will never have.
+func TestBodyInspector_LargeChatScanStopsAtMessages(t *testing.T) {
+	t.Parallel()
+	log, _, err := logger.New(&logger.Config{Level: "debug", PrettyLogs: false})
+	require.NoError(t, err)
+	bi, err := NewBodyInspector(&mockStyledLogger{underlying: log})
+	require.NoError(t, err)
+
+	body := `{"model":"m","messages":[{"role":"user","content":"` + strings.Repeat("A", 4*MaxBodySize) + `"}]}`
+	cr := &countingReader{r: strings.NewReader(body)}
+	req := &http.Request{Body: io.NopCloser(cr), Header: make(http.Header), ContentLength: int64(len(body))}
+	profile := domain.NewRequestProfile("/v1/chat/completions")
+
+	require.NoError(t, bi.Inspect(t.Context(), req, profile))
+	assert.Equal(t, "m", profile.ModelName)
+	assert.Less(t, cr.n, MaxBodySize, "scan read far past the model")
+}

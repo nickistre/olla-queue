@@ -184,6 +184,7 @@ export const parseQueue = guarded((raw: unknown): QueueStatsResponse | null => {
     slot_source: str(e.slot_source),
     slots: num(e.slots),
     in_use: num(e.in_use),
+    requests: num(e.requests),
     external: num(e.external),
     health: str(e.health),
     down: e.down === true,

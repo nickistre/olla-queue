@@ -147,6 +147,13 @@
     return `${what}\n${e.url}: ${e.in_use}${ext} of ${e.slots} slots in use endpoint-wide (${e.slot_source}${caps})`;
   }
 
+  // An embeddings batch holds a slot per input, so slots in use can outnumber
+  // requests. Only a whole-endpoint row has the endpoint's request count.
+  function slotsTitle(r: SlotRow): string | undefined {
+    if (r.label) return undefined;
+    return `${r.in_use} of ${r.slots} slots in use by Olla (${r.endpoint.requests} requests)`;
+  }
+
   function modelTitle(m: QueueModelStats): string {
     const ext = m.external > 0 ? `, ${m.external} by other clients` : '';
     return m.slots > 0
@@ -302,7 +309,7 @@
               <span class="glyph g-{STATUS_CLS[l.status]}" aria-hidden="true">●</span>
               <span class="status status-{STATUS_CLS[l.status]}">{l.status}</span>
             </td>
-            <td class={cellClass('fill_pct')}>
+            <td class={cellClass('fill_pct')} title={slotsTitle(l)}>
               <span class="glyph g-{fillCls(l)}" aria-hidden="true">●</span>
               {fmtInt(l.in_use)}{#if l.external > 0}<span class="external" title="Busy with traffic that did not come through this Olla">+{fmtInt(l.external)}</span>{/if}<span class="unit">/ {fmtInt(l.slots)}</span>
             </td>

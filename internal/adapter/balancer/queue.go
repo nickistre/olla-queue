@@ -125,6 +125,15 @@ type reservation struct {
 	url   string
 	model string
 	group string
+	// weight is the slots the request holds (see weightLocked). 0, from a
+	// reservation rebuilt on a stray release, counts as 1.
+	weight int
+}
+
+// backendKindResolver is a SlotResolver that knows what software runs an
+// endpoint. Only SlotDiscoverer does; without it every request weighs 1.
+type backendKindResolver interface {
+	BackendKind(ep *domain.Endpoint) string
 }
 
 // modelKey joins endpoint and model for the per-model counters. NUL cannot
@@ -188,9 +197,16 @@ type QueueWrapper struct {
 	// modelOf names the model a request will run on ep. Aliases can map one
 	// requested name to different backend names per endpoint, so it is per
 	// endpoint. Defaults to the requested model from the context.
-	modelOf    func(ctx context.Context, ep *domain.Endpoint) string
-	inUse      map[string]int
-	modelInUse map[string]int
+	modelOf func(ctx context.Context, ep *domain.Endpoint) string
+	// inUse, modelInUse and groupInUse count slots this Olla's requests hold:
+	// an embeddings batch on llama.cpp holds one per input, up to the limit.
+	// inFlight, modelInFlight and groupInFlight count the requests themselves,
+	// which is what llama-swap's busy feed reports.
+	inUse         map[string]int
+	modelInUse    map[string]int
+	inFlight      map[string]int
+	modelInFlight map[string]int
+	groupInFlight map[string]int
 	// external holds slots the backend reports busy beyond this Olla's own
 	// requests, per endpoint and per endpoint+model (see ObserveBusy).
 	external      map[string]int
@@ -258,6 +274,9 @@ func NewQueueWrapper(inner domain.EndpointSelector, cfg config.QueueConfig, reso
 		cfg:           cfg,
 		inUse:         make(map[string]int),
 		modelInUse:    make(map[string]int),
+		inFlight:      make(map[string]int),
+		modelInFlight: make(map[string]int),
+		groupInFlight: make(map[string]int),
 		external:      make(map[string]int),
 		modelExternal: make(map[string]int),
 		groupInUse:    make(map[string]int),
@@ -538,14 +557,20 @@ func (q *QueueWrapper) ObserveBusy(ep *domain.Endpoint, b BackendBusy) {
 			}
 		}
 	}
+	// Subtract our share in the reading's own unit: /slots counts the slots a
+	// batch spreads over, llama-swap's feed counts it once.
+	own, ownModel, ownGroup := q.inUse, q.modelInUse, q.groupInUse
+	if b.Unit == busyUnitRequests {
+		own, ownModel, ownGroup = q.inFlight, q.modelInFlight, q.groupInFlight
+	}
 	if !b.Valid {
 		delete(q.external, url)
 	} else {
-		q.external[url] = max(0, b.Total-q.inUse[url])
+		q.external[url] = max(0, b.Total-own[url])
 		groupRunning := make(map[string]int)
 		for model, n := range b.Models {
 			k := modelKey(url, model)
-			if ext := n - q.modelInUse[k]; ext > 0 {
+			if ext := n - ownModel[k]; ext > 0 {
 				q.modelExternal[k] = ext
 			}
 			if g := slotGroupOf(ep, model); g != "" {
@@ -554,7 +579,7 @@ func (q *QueueWrapper) ObserveBusy(ep *domain.Endpoint, b BackendBusy) {
 		}
 		for g, n := range groupRunning {
 			k := modelKey(url, g)
-			if ext := n - q.groupInUse[k]; ext > 0 {
+			if ext := n - ownGroup[k]; ext > 0 {
 				q.groupExternal[k] = ext
 			}
 		}
@@ -1055,12 +1080,18 @@ func (q *QueueWrapper) reserveLocked(ctx context.Context, free []*domain.Endpoin
 	}
 	res := reservation{url: ep.URLString, model: q.modelOf(ctx, ep)}
 	res.group = slotGroupOf(ep, res.model)
-	q.inUse[res.url]++
+	res.weight = q.weightLocked(ctx, ep, res.model, res.group)
+	q.inUse[res.url] += res.weight
+	q.inFlight[res.url]++
 	if res.model != "" {
-		q.modelInUse[modelKey(res.url, res.model)]++
+		k := modelKey(res.url, res.model)
+		q.modelInUse[k] += res.weight
+		q.modelInFlight[k]++
 	}
 	if res.group != "" {
-		q.groupInUse[modelKey(res.url, res.group)]++
+		k := modelKey(res.url, res.group)
+		q.groupInUse[k] += res.weight
+		q.groupInFlight[k]++
 	}
 	if ep.QueueAfter > 0 {
 		q.overflowed[res.url]++
@@ -1089,24 +1120,65 @@ func (q *QueueWrapper) releaseLocked(ep *domain.Endpoint) reservation {
 	}
 	// Guard against a stray decrement driving a count negative and
 	// permanently over-admitting that endpoint.
-	if q.inUse[res.url] > 0 {
-		q.inUse[res.url]--
-	}
+	w := max(res.weight, 1)
+	q.inUse[res.url] = max(0, q.inUse[res.url]-w)
+	subtractOrDelete(q.inFlight, res.url, 1)
 	if res.model != "" {
-		decrementOrDelete(q.modelInUse, modelKey(res.url, res.model))
+		k := modelKey(res.url, res.model)
+		subtractOrDelete(q.modelInUse, k, w)
+		subtractOrDelete(q.modelInFlight, k, 1)
 	}
 	if res.group != "" {
-		decrementOrDelete(q.groupInUse, modelKey(res.url, res.group))
+		k := modelKey(res.url, res.group)
+		subtractOrDelete(q.groupInUse, k, w)
+		subtractOrDelete(q.groupInFlight, k, 1)
 	}
 	return res
 }
 
-func decrementOrDelete(m map[string]int, k string) {
-	if m[k] > 1 {
-		m[k]--
+// subtractOrDelete takes n off m[k], dropping the key rather than going to 0
+// or below.
+func subtractOrDelete(m map[string]int, k string, n int) {
+	if m[k] > n {
+		m[k] -= n
 	} else {
 		delete(m, k)
 	}
+}
+
+// weightLocked is how many slots a request holds: the inputs of an embeddings
+// batch (ContextInputCountKey), capped at the limit admission checks for it,
+// on backends that run one slot per input; 1 otherwise. Admission still needs
+// only one free slot, so a large batch is never starved by single requests.
+//
+// Only llama.cpp in any form (single, router, llama-swap) spreads a batch over
+// its --parallel slots. TEI and vLLM batch internally, where a weight would
+// block requests the backend could take.
+func (q *QueueWrapper) weightLocked(ctx context.Context, ep *domain.Endpoint, model, group string) int {
+	n, _ := ctx.Value(constants.ContextInputCountKey).(int)
+	if n <= 1 {
+		return 1
+	}
+	kr, ok := q.resolver.(backendKindResolver)
+	if !ok {
+		return 1
+	}
+	switch kr.BackendKind(ep) {
+	case backendLlamaCpp, backendRouter, backendLlamaSwap:
+	default:
+		return 1
+	}
+	// The same limit freeLocked holds this request to: the model's own, else
+	// its slot group's, else the endpoint's.
+	limit, known := q.resolver.ModelSlots(ep, model)
+	if !known {
+		if group != "" {
+			limit, _ = q.resolver.GroupSlots(ep, group)
+		} else {
+			limit, _ = q.resolver.Slots(ep)
+		}
+	}
+	return max(1, min(n, limit))
 }
 
 // freeLocked filters to endpoints that have room for this request: under the
@@ -1411,7 +1483,10 @@ type QueueEndpointStats struct {
 	Models []QueueModelStats `json:"models"`
 	Groups []QueueGroupStats `json:"groups"`
 	Slots  int               `json:"slots"`
-	InUse  int               `json:"in_use"`
+	// InUse is slots this Olla's requests hold; an embeddings batch on
+	// llama.cpp holds one per input. Requests is the requests themselves.
+	InUse    int `json:"in_use"`
+	Requests int `json:"requests"`
 	// External is slots the backend reports busy beyond this Olla's own.
 	External int `json:"external"`
 	// Down is set while the queue holds the endpoint as offline: reported by
@@ -1530,6 +1605,7 @@ func (q *QueueWrapper) Stats() QueueStats {
 			Slots:             slots,
 			SlotSource:        source,
 			InUse:             q.inUse[url],
+			Requests:          q.inFlight[url],
 			External:          q.external[url],
 			Models:            q.modelStatsLocked(ep),
 			Groups:            q.groupStatsLocked(ep),

@@ -96,6 +96,7 @@ const endpoint = (o: Partial<QueueEndpointStats> = {}): QueueEndpointStats => ({
   slot_source: 'discovered',
   slots: 5,
   in_use: 0,
+  requests: 0,
   external: 0,
   health: 'healthy',
   down: false,

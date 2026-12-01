@@ -282,7 +282,10 @@ export interface QueueEndpointStats {
   url: string;
   slot_source: string;
   slots: number;
+  // Slots Olla's requests hold: an embeddings batch on llama.cpp holds one per input.
   in_use: number;
+  // The requests holding them.
+  requests: number;
   external: number;
   // Live health status from the health checker (healthy, busy, warming, offline, ...).
   health: string;

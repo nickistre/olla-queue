@@ -730,6 +730,16 @@ func (a *Application) prepareProxyContext(ctx context.Context, r *http.Request, 
 		pr.stats.RoutingDecision = pr.profile.RoutingDecision
 	}
 
+	// Only embeddings batches. A body over the inspector's buffer limit has no capabilities
+	// set, and a top-level input array is what marks embeddings there too. Rerank and
+	// classification bodies also carry input but are scored, not batched across slots.
+	if pr.profile != nil && pr.profile.InputCount > 1 {
+		if caps := pr.profile.ModelCapabilities; caps == nil || caps.Embeddings {
+			ctx = context.WithValue(ctx, constants.ContextInputCountKey, pr.profile.InputCount)
+			r = r.WithContext(ctx)
+		}
+	}
+
 	// if a model alias was resolved, pass the endpoint→model rewrite map through context
 	// so the proxy can rewrite the model name in the request body for the selected backend
 	if pr.profile != nil {

@@ -200,6 +200,16 @@ If a reading isn't available, the outside count is cleared and Olla counts only 
 
 The Queue tab shows outside traffic as a blue `+N` next to Olla's own count, per endpoint, slot group and model.
 
+### Embedding batches
+
+llama.cpp runs one embeddings request with several inputs across its `--parallel` slots, one input per slot. On a backend discovery identifies as llama.cpp, a llama.cpp router or llama-swap, an embeddings request whose `input` is an array of N texts or token arrays counts as N slots, up to the limit it is held to (the model's own, else its slot group's, else the endpoint's). Without this, the slots the batch fills would show up as `+N` outside traffic, and Olla would see them as free until the next `/slots` reading.
+
+- A batch still needs only one free slot to start, so a large batch isn't starved behind single requests.
+- Other backends (TEI, vLLM and the rest) batch internally rather than per slot, so a request there always counts as one.
+- `in_use` in `/internal/stats/queue` counts slots; `requests` beside it counts the requests holding them. Hover over an endpoint's slots in the Queue tab to see both.
+- llama-swap's in-flight feed counts requests, not slots, so Olla subtracts its own request count from that reading and its slot count from a llama.cpp `/slots` reading.
+- A batch keeps its full count until its response finishes, even while its last few inputs run. That only ever holds slots slightly too long.
+
 ## Offline endpoints
 
 The queue follows the health checker, not the request's own view of the endpoints, which was fixed when the request arrived:
@@ -223,7 +233,7 @@ A request that fails to connect is retried as usual: the retry handler marks the
 ## Observability
 
 - `X-Olla-Queue-Wait-Ms`: a response header present when the request waited. It holds the total wait across retry attempts.
-- `GET /internal/stats/queue`: current depth, peak depth, counters (enqueued, dispatched, timed out, rejected, cancelled), average and maximum wait, and per-endpoint `slots`, `in_use` and `slot_source` (`config`, `discovered` or `default`), with a `models` list giving each model's own `slots` and `in_use`. Returns `{"enabled": false}` when the queue is off.
+- `GET /internal/stats/queue`: current depth, peak depth, counters (enqueued, dispatched, timed out, rejected, cancelled), average and maximum wait, and per-endpoint `slots`, `in_use` (slots held), `requests` (requests holding them) and `slot_source` (`config`, `discovered` or `default`), with a `models` list giving each model's own `slots` and `in_use`. Returns `{"enabled": false}` when the queue is off.
 
 ```bash
 curl http://localhost:40114/internal/stats/queue | jq
