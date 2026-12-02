@@ -210,6 +210,11 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			BackoffMultiplier:     1,
 			NextCheckTime:         now,
 			PreservePath:          cfg.PreservePath,
+			MaxConcurrent:         cfg.MaxConcurrent,
+			QueueAfter:            cfg.QueueAfter,
+			SlotRefreshInterval:   cfg.SlotRefreshInterval,
+			NoSlotDiscovery:       cfg.DiscoverSlots != nil && !*cfg.DiscoverSlots,
+			SlotGroups:            slotGroups(cfg.SlotGroups),
 		}
 
 		if cfg.Auth != nil {
@@ -394,4 +399,15 @@ func DuplicateEndpointURLWarnings(configs []config.EndpointConfig) []string {
 		firstNameByURL[key] = cfg.Name
 	}
 	return warnings
+}
+
+func slotGroups(cfg []config.SlotGroupConfig) []domain.SlotGroup {
+	if len(cfg) == 0 {
+		return nil
+	}
+	out := make([]domain.SlotGroup, len(cfg))
+	for i, g := range cfg {
+		out[i] = domain.SlotGroup{Name: g.Name, Models: append([]string(nil), g.Models...), MaxConcurrent: g.MaxConcurrent}
+	}
+	return out
 }

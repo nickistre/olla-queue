@@ -1600,3 +1600,146 @@ func TestEnvOverride_ModelUnifierEnabled(t *testing.T) {
 		t.Error("OLLA_MODEL_UNIFIER_ENABLED=false did not flip ModelRegistry.EnableUnifier")
 	}
 }
+
+func TestQueueConfig_Validate(t *testing.T) {
+	cases := []struct {
+		modify  func(*Config)
+		name    string
+		wantErr bool
+	}{
+		{name: "disabled by default", modify: func(c *Config) {}},
+		{name: "enabled with defaults", modify: func(c *Config) { c.Proxy.Queue.Enabled = true }},
+		{name: "zero max_size", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.MaxSize = 0
+		}},
+		{name: "zero timeout", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.Timeout = 0
+		}},
+		{name: "zero default_slots", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.DefaultSlots = 0
+		}},
+		{name: "discovery without refresh interval", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.SlotRefreshInterval = 0
+		}},
+		{name: "external load tracking without poll interval", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.BusyPollInterval = 0
+		}},
+		{name: "poll interval unused when tracking is off", modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.TrackExternalLoad = false
+			c.Proxy.Queue.BusyPollInterval = 0
+		}},
+		{name: "valid slot groups", modify: func(c *Config) {
+			c.Discovery.Static.Endpoints[0].SlotGroups = []SlotGroupConfig{
+				{Name: "embed", Models: []string{"nomic*"}},
+				{Name: "gpu", Models: []string{"*"}, MaxConcurrent: 1},
+			}
+		}},
+		{name: "slot group without a name", wantErr: true, modify: func(c *Config) {
+			c.Discovery.Static.Endpoints[0].SlotGroups = []SlotGroupConfig{{Models: []string{"*"}}}
+		}},
+		{name: "duplicate slot group names", wantErr: true, modify: func(c *Config) {
+			c.Discovery.Static.Endpoints[0].SlotGroups = []SlotGroupConfig{
+				{Name: "gpu", Models: []string{"a*"}}, {Name: "gpu", Models: []string{"b*"}},
+			}
+		}},
+		{name: "slot group with no models", wantErr: true, modify: func(c *Config) {
+			c.Discovery.Static.Endpoints[0].SlotGroups = []SlotGroupConfig{{Name: "gpu"}}
+		}},
+		{name: "slot group negative max_concurrent", wantErr: true, modify: func(c *Config) {
+			c.Discovery.Static.Endpoints[0].SlotGroups = []SlotGroupConfig{{Name: "gpu", Models: []string{"*"}, MaxConcurrent: -1}}
+		}},
+		{name: "negative warm_first_max_wait", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.WarmFirstMaxWait = -time.Second
+		}},
+		{name: "negative swap_grace", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.SwapGrace = -time.Second
+		}},
+		{name: "swap_grace not shorter than warm_first_max_wait", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.SwapGrace = c.Proxy.Queue.WarmFirstMaxWait
+		}},
+		{name: "swap_grace without warm_first_max_wait", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.WarmFirstMaxWait = 0
+			c.Proxy.Queue.SwapGrace = time.Second
+		}},
+		{name: "swap_grace under warm_first_max_wait", modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.SwapGrace = 3 * time.Second
+		}},
+		{name: "negative queue_after", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Discovery.Static.Endpoints[0].QueueAfter = -time.Second
+		}},
+		{name: "queue_after with the queue off", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = false
+			c.Discovery.Static.Endpoints[0].QueueAfter = time.Second
+		}},
+		{name: "queue_after not shorter than queue timeout", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Discovery.Static.Endpoints[0].QueueAfter = c.Proxy.Queue.Timeout
+		}},
+		{name: "queue_after under queue timeout", modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Discovery.Static.Endpoints[0].QueueAfter = time.Second
+		}},
+		{name: "negative endpoint slot_refresh_interval", wantErr: true, modify: func(c *Config) {
+			c.Discovery.Static.Endpoints[0].SlotRefreshInterval = -time.Second
+		}},
+		{name: "endpoint discover_slots on with queue-wide off", wantErr: true, modify: func(c *Config) {
+			on := true
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.DiscoverSlots = false
+			c.Discovery.Static.Endpoints[0].DiscoverSlots = &on
+		}},
+		{name: "endpoint discover_slots off with its own interval", modify: func(c *Config) {
+			off := false
+			c.Proxy.Queue.Enabled = true
+			c.Discovery.Static.Endpoints[0].DiscoverSlots = &off
+			c.Discovery.Static.Endpoints[0].SlotRefreshInterval = 5 * time.Minute
+		}},
+		{name: "negative sticky hold", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.StickySessions.HoldSeconds = -1
+		}},
+		{name: "invalid values ignored while disabled", modify: func(c *Config) { c.Proxy.Queue.MaxSize = 0 }},
+		{name: "negative max_concurrent", wantErr: true, modify: func(c *Config) {
+			c.Discovery.Static.Endpoints[0].MaxConcurrent = -1
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			tc.modify(cfg)
+			err := cfg.Validate()
+			if tc.wantErr && err == nil {
+				t.Fatal("expected a validation error")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadConfig_QueueEnvOverrides(t *testing.T) {
+	t.Setenv("OLLA_PROXY_QUEUE_ENABLED", "true")
+	t.Setenv("OLLA_PROXY_QUEUE_MAX_SIZE", "7")
+	t.Setenv("OLLA_PROXY_QUEUE_TIMEOUT", "5s")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.Proxy.Queue.Enabled || cfg.Proxy.Queue.MaxSize != 7 || cfg.Proxy.Queue.Timeout != 5*time.Second {
+		t.Fatalf("queue env overrides not applied: %+v", cfg.Proxy.Queue)
+	}
+}

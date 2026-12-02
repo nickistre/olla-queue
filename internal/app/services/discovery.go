@@ -39,6 +39,12 @@ type DiscoveryService struct {
 	// Stored atomically because SetPurgeDeadEndpointsFn is called from the main goroutine
 	// while the health-check goroutine may concurrently invoke the callback.
 	purgeDeadFn atomic.Pointer[func([]*domain.Endpoint)]
+	// recoveredFn, when set, is called after a backend recovers (and its models
+	// are rediscovered), so the request queue can hand it to waiting requests.
+	recoveredFn atomic.Pointer[func(*domain.Endpoint)]
+	// modelsUpdatedFn, when set, is called after an endpoint's models are
+	// (re)discovered, so queued requests can gain it as a candidate.
+	modelsUpdatedFn atomic.Pointer[func(*domain.Endpoint)]
 }
 
 // NewDiscoveryService creates a new discovery service
@@ -61,6 +67,47 @@ func (s *DiscoveryService) Name() string {
 	return "discovery"
 }
 
+// createRegistry builds the model registry from configuration.
+func (s *DiscoveryService) createRegistry() error {
+	if s.registryConfig == nil {
+		// Fallback to default if no config provided
+		s.registry = registry.NewMemoryModelRegistry(s.logger)
+		return nil
+	}
+	registryConfig := registry.RegistryConfig{
+		Type:            s.registryConfig.Type,
+		EnableUnifier:   s.registryConfig.EnableUnifier,
+		UnificationConf: &s.registryConfig.Unification,
+		// Routing strategy must be forwarded so the configured type (strict,
+		// optimistic, discovery) takes effect. Without this, registries fall
+		// back to strict regardless of what the operator configured.
+		RoutingStrategy: &s.registryConfig.RoutingStrategy,
+	}
+	var err error
+	s.registry, err = registry.NewModelRegistry(registryConfig, s.logger)
+	if err != nil {
+		return fmt.Errorf("failed to create model registry: %w", err)
+	}
+	return nil
+}
+
+// loadEndpointRepository builds the endpoint repository for the configured
+// discovery type.
+func (s *DiscoveryService) loadEndpointRepository(ctx context.Context) error {
+	switch s.config.Type {
+	case "static":
+		staticRepo := discovery.NewStaticEndpointRepository()
+		staticRepo.SetLogger(s.logger)
+		if err := staticRepo.LoadFromConfig(ctx, s.config.Static.Endpoints); err != nil {
+			return fmt.Errorf("failed to load endpoints from config: %w", err)
+		}
+		s.endpointRepo = staticRepo
+		return nil
+	default:
+		return fmt.Errorf("unsupported discovery type: %s", s.config.Type)
+	}
+}
+
 // Start initialises discovery components
 func (s *DiscoveryService) Start(ctx context.Context) error {
 	s.logger.Info("Initialising discovery service")
@@ -73,37 +120,12 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 		s.statsCollector = collector
 	}
 
-	// Create model registry using factory with configuration
-	if s.registryConfig == nil {
-		// Fallback to default if no config provided
-		s.registry = registry.NewMemoryModelRegistry(s.logger)
-	} else {
-		registryConfig := registry.RegistryConfig{
-			Type:            s.registryConfig.Type,
-			EnableUnifier:   s.registryConfig.EnableUnifier,
-			UnificationConf: &s.registryConfig.Unification,
-			// Routing strategy must be forwarded so the configured type (strict,
-			// optimistic, discovery) takes effect. Without this, registries fall
-			// back to strict regardless of what the operator configured.
-			RoutingStrategy: &s.registryConfig.RoutingStrategy,
-		}
-		var err error
-		s.registry, err = registry.NewModelRegistry(registryConfig, s.logger)
-		if err != nil {
-			return fmt.Errorf("failed to create model registry: %w", err)
-		}
+	if err := s.createRegistry(); err != nil {
+		return err
 	}
 
-	switch s.config.Type {
-	case "static":
-		staticRepo := discovery.NewStaticEndpointRepository()
-		staticRepo.SetLogger(s.logger)
-		if err := staticRepo.LoadFromConfig(ctx, s.config.Static.Endpoints); err != nil {
-			return fmt.Errorf("failed to load endpoints from config: %w", err)
-		}
-		s.endpointRepo = staticRepo
-	default:
-		return fmt.Errorf("unsupported discovery type: %s", s.config.Type)
+	if err := s.loadEndpointRepository(ctx); err != nil {
+		return err
 	}
 
 	s.healthChecker = health.NewHTTPHealthCheckerWithDefaults(s.endpointRepo, s.logger)
@@ -160,25 +182,12 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 			RetryBackoff:      s.config.ModelDiscovery.RetryBackoff,
 		}
 		s.modelDiscovery = discovery.NewModelDiscoveryService(client, s.endpointRepo, s.registry, discoveryConfig, s.logger)
-
-		// Set up recovery callback to trigger model discovery when endpoints recover
-		s.healthChecker.SetRecoveryCallback(health.RecoveryCallbackFunc(func(ctx context.Context, endpoint *domain.Endpoint) error {
-			s.logger.Info("Triggering model discovery for recovered endpoint",
-				"endpoint", endpoint.Name,
-				"url", endpoint.GetURLString())
-
-			// Discover models for the recovered endpoint
-			if err := s.modelDiscovery.DiscoverEndpoint(ctx, endpoint); err != nil {
-				s.logger.Warn("Failed to discover models for recovered endpoint",
-					"endpoint", endpoint.Name,
-					"error", err)
-				return err
+		// Indirect, so the proxy layer can wire its hook before or after Start.
+		s.modelDiscovery.SetModelsUpdatedFn(func(ep *domain.Endpoint) {
+			if fn := s.modelsUpdatedFn.Load(); fn != nil {
+				(*fn)(ep)
 			}
-
-			s.logger.Info("Successfully refreshed models for recovered endpoint",
-				"endpoint", endpoint.Name)
-			return nil
-		}))
+		})
 
 		if err := s.modelDiscovery.Start(ctx); err != nil {
 			return fmt.Errorf("failed to start model discovery: %w", err)
@@ -189,6 +198,33 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 			s.logger.Warn("Initial model discovery failed", "error", err)
 		}
 	}
+
+	// Set up recovery callback: rediscover the endpoint's models first, so
+	// requests the recovery hook re-routes can see what it serves.
+	s.healthChecker.SetRecoveryCallback(health.RecoveryCallbackFunc(func(ctx context.Context, endpoint *domain.Endpoint) error {
+		if fn := s.recoveredFn.Load(); fn != nil {
+			defer (*fn)(endpoint)
+		}
+		if s.modelDiscovery == nil {
+			return nil
+		}
+
+		s.logger.Info("Triggering model discovery for recovered endpoint",
+			"endpoint", endpoint.Name,
+			"url", endpoint.GetURLString())
+
+		// Discover models for the recovered endpoint
+		if err := s.modelDiscovery.DiscoverEndpoint(ctx, endpoint); err != nil {
+			s.logger.Warn("Failed to discover models for recovered endpoint",
+				"endpoint", endpoint.Name,
+				"error", err)
+			return err
+		}
+
+		s.logger.Info("Successfully refreshed models for recovered endpoint",
+			"endpoint", endpoint.Name)
+		return nil
+	}))
 
 	s.logger.Info("Discovery service initialised",
 		"type", s.config.Type,
@@ -289,6 +325,18 @@ func (s *DiscoveryService) SetStatsService(statsService *StatsService) {
 // to evict sticky session entries for dead backends without waiting for TTL expiry.
 func (s *DiscoveryService) SetPurgeDeadEndpointsFn(fn func([]*domain.Endpoint)) {
 	s.purgeDeadFn.Store(&fn)
+}
+
+// SetEndpointRecoveredFn registers a function to call when a backend recovers,
+// after its models have been rediscovered.
+func (s *DiscoveryService) SetEndpointRecoveredFn(fn func(*domain.Endpoint)) {
+	s.recoveredFn.Store(&fn)
+}
+
+// SetModelsUpdatedFn registers a function to call after an endpoint's models
+// are discovered, by the periodic cycle or a recovery.
+func (s *DiscoveryService) SetModelsUpdatedFn(fn func(*domain.Endpoint)) {
+	s.modelsUpdatedFn.Store(&fn)
 }
 
 // UpdateEndpointStatus updates the status of an endpoint in the repository

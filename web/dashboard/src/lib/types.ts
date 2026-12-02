@@ -80,8 +80,32 @@ export interface EndpointResponse {
   max_latency_ms: number;
 }
 
+// handler_status.go QueueSummary. Present only while the request queue is
+// enabled. Wait figures cover every wait since boot; min/max are 0 until one
+// completes.
+export interface QueueSummary {
+  wait_total_ms: number;
+  min_wait_ms: number;
+  max_wait_ms: number;
+  waits_completed: number;
+  // Requests that waited in the queue. Queue-full rejections never entered
+  // it, so they are not counted here. Optional: older builds omit them.
+  enqueued?: number;
+  // Also counts requests sent straight to an overflow endpoint without
+  // waiting, so it is not a subset of enqueued.
+  overflowed?: number;
+  // Clients that left while waiting.
+  cancelled?: number;
+  timed_out: number;
+  rejected_full: number;
+  depth: number;
+  peak_depth: number;
+  max_size: number;
+}
+
 export interface StatusResponse {
   timestamp: string;
+  queue?: QueueSummary;
   proxy: ProxySummary;
   endpoints: EndpointResponse[];
   security: SecuritySummary;
@@ -226,4 +250,97 @@ export interface ProcessStatsResponse {
   };
   goroutines: { health_status: string; count: number };
   runtime: { uptime: string; go_version: string; num_cpu: number };
+}
+
+// /internal/stats/queue. {"enabled":false} when the queue is off, so every
+// other field is optional on the wire; parseQueue fills in safe defaults.
+// One model's slot use on an endpoint. slots is 0 when the backend reported no
+// limit for the model; it is then bounded only by the endpoint's limit.
+export interface QueueModelStats {
+  model: string;
+  // Slot group the model belongs to; '' when none.
+  group: string;
+  slots: number;
+  in_use: number;
+  // Slots busy with traffic that did not come through this Olla.
+  external: number;
+}
+
+// One configured slot group's use on an endpoint (see slot_groups).
+export interface QueueGroupStats {
+  name: string;
+  slot_source: string;
+  // 'loaded', 'cold' (nothing loaded; the next request loads a model) or 'unknown'.
+  state: string;
+  slots: number;
+  in_use: number;
+  external: number;
+}
+
+export interface QueueEndpointStats {
+  name: string;
+  url: string;
+  slot_source: string;
+  slots: number;
+  // Slots Olla's requests hold: an embeddings batch on llama.cpp holds one per input.
+  in_use: number;
+  // The requests holding them.
+  requests: number;
+  external: number;
+  // Live health status from the health checker (healthy, busy, warming, offline, ...).
+  health: string;
+  // The queue holds it as offline (health report or failed connection).
+  down: boolean;
+  // queue_after: requests use this endpoint only once they have waited this
+  // long (an overflow endpoint). 0 = no delay.
+  queue_after_seconds: number;
+  // Requests sent to this endpoint as an overflow one, since boot.
+  overflowed: number;
+  models: QueueModelStats[];
+  groups: QueueGroupStats[];
+}
+
+export interface QueueWaiter {
+  enqueued_at: string;
+  request_id: string;
+  client_ip: string;
+  model: string;
+  user_agent: string;
+  // "" when the request has no live sticky pin.
+  sticky_endpoint: string;
+  wait_ms: number;
+  candidates: number;
+  // Waiting for its busy pinned endpoint (sticky hold) rather than moving.
+  holding: boolean;
+  // No candidate endpoint has the model loaded: running it means a load or swap.
+  cold: boolean;
+  // Cold, and every free endpoint would swap out a model still inside its swap grace.
+  swap_grace: boolean;
+}
+
+export interface QueueStatsResponse {
+  enabled: boolean;
+  endpoints: QueueEndpointStats[];
+  waiting: QueueWaiter[];
+  timeout_seconds: number;
+  avg_wait_ms: number;
+  max_wait_ms: number;
+  wait_total_ms: number;
+  waits_completed: number;
+  hold_kept: number;
+  hold_moved: number;
+  hold_seconds: number;
+  // Requests sent to any overflow endpoint (queue_after), since boot.
+  overflowed: number;
+  // proxy.queue.swap_grace; 0 when off.
+  swap_grace_seconds: number;
+  enqueued: number;
+  dispatched: number;
+  timed_out: number;
+  rejected_full: number;
+  cancelled: number;
+  failed: number;
+  depth: number;
+  peak_depth: number;
+  max_size: number;
 }

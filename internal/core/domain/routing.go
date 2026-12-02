@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"context"
 	"slices"
+	"time"
 
 	"github.com/puzpuzpuz/xsync/v4"
 )
@@ -38,6 +40,11 @@ type RequestProfile struct {
 
 	RequestType     RequestType // Chat, completion, embedding, etc.
 	EstimatedTokens int         // For capacity planning
+	// InputCount is how many inputs the body's top-level "input" carries: an array's length
+	// when it holds strings or token arrays, 1 for any other present value, 0 when absent.
+	// llama.cpp spreads one embeddings request across a slot per input, so the queue weighs
+	// the request by it.
+	InputCount int
 
 	RequiresFunctionCall bool
 	RequiresVision       bool
@@ -107,6 +114,29 @@ func (rp *RequestProfile) AddSupportedProfile(profileType string) {
 func (rp *RequestProfile) SetInspectionMeta(key string, value any) {
 	rp.InspectionMeta.Store(key, value)
 }
+
+// QueueOutcome reports how long a request waited in the request queue, summed
+// across retry attempts. Like
+// StickyOutcome, the handler allocates it into the context, the queue wrapper
+// fills it during Select, and the proxy engine surfaces it as a response header.
+type QueueOutcome struct {
+	Wait   time.Duration
+	Queued bool
+}
+
+// QueueCaller describes a request for the queue's live listing. The handler
+// fills it into the context before Select; the queue only reads it.
+type QueueCaller struct {
+	RequestID string
+	ClientIP  string
+	Model     string
+	UserAgent string
+}
+
+// QueueRefresher re-runs a request's endpoint lookup. A queued request calls it
+// when a backend recovers, since its candidate list was fixed when it arrived
+// and left out anything offline then. It runs on the request's own goroutine.
+type QueueRefresher func(ctx context.Context) []*Endpoint
 
 // StickyOutcome carries the result of a sticky session selection back to the
 // handler layer via context. The handler allocates it, passes it in context,

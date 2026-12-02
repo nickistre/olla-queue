@@ -26,6 +26,7 @@
   } from '../lib/herd';
   import { getNow as liveNow } from '../lib/clock.svelte';
   import type { EndpointSummary } from '../lib/types';
+  import { navigatePanel } from '../lib/router';
 
   const sys = $derived(overview.data?.system);
   const proxy = $derived(overview.data?.proxy);
@@ -34,6 +35,13 @@
   // without a second fetch.
   const sec = $derived(overview.data?.security);
   const loading = $derived(overview.status === 'loading');
+
+  // Present only while the request queue is enabled.
+  const q = $derived(overview.data?.queue);
+  // Since boot, like Avg latency and Latency range: every wait that ended,
+  // including ones that timed out or whose client left.
+  const queueWaits = $derived(q?.waits_completed ?? 0);
+  const queueAvgMs = $derived(queueWaits > 0 && q ? q.wait_total_ms / queueWaits : null);
 
   // endpoints_up arrives as a pre-formatted "x/y" string; split for the tile.
   const upTotal = $derived(sys?.endpoints_up ?? '/');
@@ -331,6 +339,29 @@
           value={fmtInt(sys.active_connections)}
           sub="in flight right now"
         />
+        {#if q}
+          <StatTile label="Waiting now">
+            {#snippet children()}
+              <button
+                class="tile-link"
+                type="button"
+                onclick={() => navigatePanel('queue')}
+                title="Open the Queue panel"
+              >{fmtInt(q.depth)}<span class="unit">/ {fmtInt(q.max_size)}</span></button>
+            {/snippet}
+            {#snippet subSnippet()}
+              peak {fmtInt(q.peak_depth)}
+            {/snippet}
+          </StatTile>
+          <StatTile label="Queue avg wait">
+            {#snippet children()}
+              {#if queueAvgMs !== null}{fmtMs(queueAvgMs)}{:else}<span class="dash">—</span>{/if}
+            {/snippet}
+            {#snippet subSnippet()}
+              {#if queueWaits > 0}across {fmtInt(queueWaits)} queued {queueWaits === 1 ? 'request' : 'requests'}{:else}nothing queued yet{/if}
+            {/snippet}
+          </StatTile>
+        {/if}
         <StatTile
           label="Total requests"
           value={fmtInt(sys.total_requests)}
@@ -339,6 +370,19 @@
             {sys.version} · <span title={sys.commit}>{shortCommit(sys.commit)}</span>
           {/snippet}
         </StatTile>
+        {#if q}
+          <StatTile label="Queued requests" value={fmtInt(q.enqueued ?? 0)}>
+            {#snippet subSnippet()}
+              <span
+                title="Requests sent to an overflow endpoint (queue_after) since boot. Includes ones sent there at once, without waiting, when no other endpoint for them was up"
+                >{fmtInt(q.overflowed ?? 0)} overflowed</span
+              >{' · '}<span
+                title="Timed out in the queue, or rejected because it was full. Queue-full rejections never entered the queue, so they are not in the count above"
+                >{fmtInt(q.timed_out + q.rejected_full)} turned away</span
+              >{' · '}<span title="Clients that disconnected while waiting">{fmtInt(q.cancelled ?? 0)} left</span>
+            {/snippet}
+          </StatTile>
+        {/if}
         <StatTile
           label="Total failures"
           value={fmtInt(sys.total_failures)}
@@ -363,6 +407,14 @@
           {/snippet}
           {#snippet subSnippet()}fleet min–max{/snippet}
         </StatTile>
+        {#if q}
+          <StatTile label="Queue wait range">
+            {#snippet children()}
+              {#if queueWaits > 0}{fmtMs(q.min_wait_ms ?? 0)}–{fmtMs(q.max_wait_ms ?? 0)}{:else}<span class="dash">—</span>{/if}
+            {/snippet}
+            {#snippet subSnippet()}queued min–max{/snippet}
+          </StatTile>
+        {/if}
         <StatTile label="Backend types">
           {#snippet children()}
             {#if backendBreakdown.length > 0}

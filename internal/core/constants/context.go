@@ -45,6 +45,18 @@ const (
 	ContextStickyKeySourceKey = contextKey("sticky-key-source") // which source produced the key
 	ContextStickyOutcomeKey   = contextKey("sticky-outcome")    // *StickyOutcome written by the wrapper
 
+	// ContextQueueOutcomeKey carries a *domain.QueueOutcome the queue wrapper fills in.
+	ContextQueueOutcomeKey = contextKey("queue-outcome")
+	// ContextQueueCallerKey carries a *domain.QueueCaller so queued requests
+	// can be listed with who sent them.
+	ContextQueueCallerKey = contextKey("queue-caller")
+	// ContextQueueRefreshKey carries a domain.QueueRefresher so a queued
+	// request can pick up backends that recover while it waits.
+	ContextQueueRefreshKey = contextKey("queue-refresh")
+	// ContextInputCountKey carries an int, the inputs in an embeddings batch, set only when
+	// above 1. The queue weighs the request by it on llama.cpp, which runs a slot per input.
+	ContextInputCountKey = contextKey("input-count")
+
 	// ContextModelAliasMapKey stores a map[string]string of endpoint URL → actual model name
 	// when a model alias is resolved, allowing the proxy to rewrite the model name in the
 	// request body to match what the selected backend expects. The profile InspectionMeta

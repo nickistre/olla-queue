@@ -93,6 +93,17 @@ func DefaultConfig() *Config {
 				KeySources:      []string{"session_header", "prefix_hash", "auth_header"},
 				PrefixHashBytes: 512,
 			},
+			Queue: QueueConfig{
+				Enabled:             false,
+				MaxSize:             100,
+				Timeout:             60 * time.Second,
+				DefaultSlots:        1,
+				DiscoverSlots:       true,
+				SlotRefreshInterval: 30 * time.Second,
+				TrackExternalLoad:   true,
+				BusyPollInterval:    time.Second,
+				WarmFirstMaxWait:    10 * time.Second,
+			},
 		},
 		Discovery: DiscoveryConfig{
 			Type:            DefaultDiscoveryType,
@@ -191,6 +202,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Proxy.Retry.MaxAttempts < 0 {
 		return fmt.Errorf("proxy.retry.max_attempts must be >= 0 (0 = every eligible endpoint once), got %d", c.Proxy.Retry.MaxAttempts)
+	}
+	if err := c.validateQueue(); err != nil {
+		return err
 	}
 	if c.Server.Port <= 0 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
@@ -424,6 +438,21 @@ func applyEnvOverrides(config *Config) {
 			config.Proxy.StickySessions.Enabled = enabled
 		}
 	}
+	if val := os.Getenv("OLLA_PROXY_QUEUE_ENABLED"); val != "" {
+		if enabled, err := strconv.ParseBool(val); err == nil {
+			config.Proxy.Queue.Enabled = enabled
+		}
+	}
+	if val := os.Getenv("OLLA_PROXY_QUEUE_MAX_SIZE"); val != "" {
+		if n, err := strconv.Atoi(val); err == nil {
+			config.Proxy.Queue.MaxSize = n
+		}
+	}
+	if val := os.Getenv("OLLA_PROXY_QUEUE_TIMEOUT"); val != "" {
+		if duration, err := time.ParseDuration(val); err == nil {
+			config.Proxy.Queue.Timeout = duration
+		}
+	}
 	if val := os.Getenv("OLLA_PROXY_RETRY_ENABLED"); val != "" {
 		if enabled, err := strconv.ParseBool(val); err == nil {
 			config.Proxy.Retry.Enabled = enabled
@@ -525,4 +554,97 @@ func parseByteSize(s string) (int64, error) {
 	}
 
 	return size, nil
+}
+
+// validateQueueAfter is enforced even with the queue off: without the queue
+// the delay can't be honoured, and the overflow endpoint would take traffic
+// straight away.
+func (c *Config) validateQueueAfter(ep EndpointConfig) error {
+	switch d := ep.QueueAfter; {
+	case d < 0:
+		return fmt.Errorf("endpoint %q queue_after must be >= 0 (0 = no delay), got %s", ep.Name, d)
+	case d == 0:
+		return nil
+	case !c.Proxy.Queue.Enabled:
+		return fmt.Errorf("endpoint %q queue_after needs proxy.queue.enabled: without the queue it can't hold requests back", ep.Name)
+	case d >= c.Proxy.Queue.Timeout:
+		return fmt.Errorf("endpoint %q queue_after (%s) must be shorter than proxy.queue.timeout (%s), or requests time out before it can take them", ep.Name, d, c.Proxy.Queue.Timeout)
+	}
+	return nil
+}
+
+// validateQueue checks proxy.queue and the per-endpoint max_concurrent it reads.
+// Queue fields are only enforced when the queue is on, so a half-filled block
+// left disabled never blocks startup.
+func (c *Config) validateQueue() error {
+	for _, ep := range c.Discovery.Static.Endpoints {
+		if ep.MaxConcurrent < 0 {
+			return fmt.Errorf("endpoint %q max_concurrent must be >= 0 (0 = automatic), got %d", ep.Name, ep.MaxConcurrent)
+		}
+		if err := validateSlotGroups(ep); err != nil {
+			return err
+		}
+		if err := c.validateQueueAfter(ep); err != nil {
+			return err
+		}
+		if ep.SlotRefreshInterval < 0 {
+			return fmt.Errorf("endpoint %q slot_refresh_interval must be >= 0 (0 = proxy.queue.slot_refresh_interval), got %s", ep.Name, ep.SlotRefreshInterval)
+		}
+		if ep.DiscoverSlots != nil && *ep.DiscoverSlots && c.Proxy.Queue.Enabled && !c.Proxy.Queue.DiscoverSlots {
+			return fmt.Errorf("endpoint %q discover_slots: true needs proxy.queue.discover_slots; per endpoint it can only turn discovery off", ep.Name)
+		}
+	}
+
+	q := c.Proxy.Queue
+	if !q.Enabled {
+		return nil
+	}
+	if q.MaxSize <= 0 {
+		return fmt.Errorf("proxy.queue.max_size must be > 0 when the queue is enabled, got %d", q.MaxSize)
+	}
+	if q.Timeout <= 0 {
+		return fmt.Errorf("proxy.queue.timeout must be > 0 when the queue is enabled, got %s", q.Timeout)
+	}
+	if q.DefaultSlots <= 0 {
+		return fmt.Errorf("proxy.queue.default_slots must be > 0 when the queue is enabled, got %d", q.DefaultSlots)
+	}
+	if q.DiscoverSlots && q.SlotRefreshInterval <= 0 {
+		return errors.New("proxy.queue.slot_refresh_interval must be > 0 when discover_slots is enabled (prevents ticker panic)")
+	}
+	if q.WarmFirstMaxWait < 0 {
+		return fmt.Errorf("proxy.queue.warm_first_max_wait must be >= 0 (0 = strict arrival order), got %s", q.WarmFirstMaxWait)
+	}
+	if q.SwapGrace < 0 {
+		return fmt.Errorf("proxy.queue.swap_grace must be >= 0 (0 = off), got %s", q.SwapGrace)
+	}
+	if q.SwapGrace > 0 && q.SwapGrace >= q.WarmFirstMaxWait {
+		return fmt.Errorf("proxy.queue.swap_grace (%s) must be shorter than warm_first_max_wait (%s), which caps it; 0 turns warm-first and the grace off", q.SwapGrace, q.WarmFirstMaxWait)
+	}
+	if s := c.Proxy.StickySessions.HoldSeconds; s < 0 {
+		return fmt.Errorf("proxy.sticky_sessions.hold_seconds must be >= 0 (0 = never wait), got %d", s)
+	}
+	if q.TrackExternalLoad && q.BusyPollInterval <= 0 {
+		return errors.New("proxy.queue.busy_poll_interval must be > 0 when track_external_load is enabled (prevents ticker panic)")
+	}
+	return nil
+}
+
+func validateSlotGroups(ep EndpointConfig) error {
+	seen := make(map[string]struct{}, len(ep.SlotGroups))
+	for i, g := range ep.SlotGroups {
+		if g.Name == "" {
+			return fmt.Errorf("endpoint %q slot_groups[%d] needs a name", ep.Name, i)
+		}
+		if _, dup := seen[g.Name]; dup {
+			return fmt.Errorf("endpoint %q has two slot_groups named %q", ep.Name, g.Name)
+		}
+		seen[g.Name] = struct{}{}
+		if len(g.Models) == 0 {
+			return fmt.Errorf("endpoint %q slot group %q lists no models", ep.Name, g.Name)
+		}
+		if g.MaxConcurrent < 0 {
+			return fmt.Errorf("endpoint %q slot group %q max_concurrent must be >= 0 (0 = automatic), got %d", ep.Name, g.Name, g.MaxConcurrent)
+		}
+	}
+	return nil
 }

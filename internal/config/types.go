@@ -242,8 +242,46 @@ type StickySessionConfig struct {
 	IdleTTLSeconds int      `yaml:"idle_ttl_seconds"`
 	// PrefixHashBytes is how many leading bytes of the messages field to hash.
 	// Larger values increase hash uniqueness at the cost of slightly more CPU per request.
-	PrefixHashBytes int  `yaml:"prefix_hash_bytes"`
-	Enabled         bool `yaml:"enabled"`
+	PrefixHashBytes int `yaml:"prefix_hash_bytes"`
+	// HoldSeconds is how long a queued request waits for its pinned backend
+	// when that backend is busy, before taking any free one and moving the
+	// pin. Waiting keeps the conversation's KV cache; 0 = never wait. Only
+	// applies when proxy.queue is enabled.
+	HoldSeconds int  `yaml:"hold_seconds"`
+	Enabled     bool `yaml:"enabled"`
+}
+
+// QueueConfig controls request queuing when every candidate endpoint is at its
+// concurrency limit. Requests wait (FIFO) for a slot instead of piling onto a
+// backend that will only queue them internally, invisible to Olla.
+type QueueConfig struct {
+	MaxSize int `yaml:"max_size"`
+	// DefaultSlots is the concurrency limit for endpoints with no max_concurrent
+	// set and no discovered slot count.
+	DefaultSlots int           `yaml:"default_slots"`
+	Timeout      time.Duration `yaml:"timeout"`
+	// SlotRefreshInterval controls how often slot counts are re-read from
+	// llama.cpp /props (or llama-swap's running models).
+	SlotRefreshInterval time.Duration `yaml:"slot_refresh_interval"`
+	// WarmFirstMaxWait lets requests whose model is already loaded go ahead of
+	// ones that would load or swap a model, for up to this long: a request
+	// that has waited this long is served in arrival order regardless. 0 =
+	// strict arrival order.
+	WarmFirstMaxWait time.Duration `yaml:"warm_first_max_wait"`
+	// SwapGrace holds a request that would swap out a loaded model for this
+	// long after a request for that model finishes, so a turn-by-turn session
+	// can send its next turn before the swap. Only within WarmFirstMaxWait of
+	// the request's arrival. 0 = off.
+	SwapGrace time.Duration `yaml:"swap_grace"`
+	// BusyPollInterval is how often llama.cpp /slots is read to see slots busy
+	// with traffic that did not come through this Olla. llama-swap nodes are
+	// watched live through /api/events instead and ignore it.
+	BusyPollInterval time.Duration `yaml:"busy_poll_interval"`
+	Enabled          bool          `yaml:"enabled"`
+	DiscoverSlots    bool          `yaml:"discover_slots"`
+	// TrackExternalLoad counts slots the backend reports busy beyond this
+	// Olla's own requests (other clients, other Olla instances) as taken.
+	TrackExternalLoad bool `yaml:"track_external_load"`
 }
 
 // ProxyConfig holds proxy-specific configuration
@@ -253,6 +291,7 @@ type ProxyConfig struct {
 	LoadBalancer          string               `yaml:"load_balancer"`
 	Profile               string               `yaml:"profile"`
 	StickySessions        StickySessionConfig  `yaml:"sticky_sessions"`
+	Queue                 QueueConfig          `yaml:"queue"`
 	ConnectionTimeout     time.Duration        `yaml:"connection_timeout"`
 	ConnectionKeepAlive   time.Duration        `yaml:"connection_keep_alive"`
 	ResponseTimeout       time.Duration        `yaml:"response_timeout"`
@@ -321,15 +360,43 @@ type EndpointConfig struct {
 	// Priority uses a pointer so nil means "omitted in config" rather than explicitly zero.
 	// This lets applyEndpointDefaults distinguish "user set 0" from "user said nothing",
 	// since 0 is a valid, lower-than-default priority value.
-	Priority       *int          `yaml:"priority"`
-	URL            string        `yaml:"url"`
-	Name           string        `yaml:"name"`
-	Type           string        `yaml:"type"`
-	HealthCheckURL string        `yaml:"health_check_url"`
-	ModelURL       string        `yaml:"model_url"`
-	CheckInterval  time.Duration `yaml:"check_interval"`
-	CheckTimeout   time.Duration `yaml:"check_timeout"`
-	PreservePath   bool          `yaml:"preserve_path"`
+	Priority *int `yaml:"priority"`
+	// DiscoverSlots false turns slot discovery off for this endpoint (no
+	// /running, /props or /models probes, so no external load tracking
+	// either). Unset follows proxy.queue.discover_slots.
+	DiscoverSlots  *bool  `yaml:"discover_slots"`
+	URL            string `yaml:"url"`
+	Name           string `yaml:"name"`
+	Type           string `yaml:"type"`
+	HealthCheckURL string `yaml:"health_check_url"`
+	ModelURL       string `yaml:"model_url"`
+	// SlotGroups split one node's models into separate capacity pools for the
+	// request queue, e.g. RAM-resident embedding models apart from GPU models
+	// that llama-swap swaps in and out of a single slot.
+	SlotGroups    []SlotGroupConfig `yaml:"slot_groups,omitempty"`
+	CheckInterval time.Duration     `yaml:"check_interval"`
+	CheckTimeout  time.Duration     `yaml:"check_timeout"`
+	// MaxConcurrent caps in-flight requests when proxy.queue is enabled.
+	// 0 = resolve automatically (discovered slots, then queue.default_slots).
+	MaxConcurrent int `yaml:"max_concurrent"`
+	// QueueAfter makes this an overflow endpoint: a request may use it only
+	// once it has waited this long in the queue, or when no endpoint without
+	// a delay is up. 0 = no delay. Needs proxy.queue.
+	QueueAfter time.Duration `yaml:"queue_after"`
+	// SlotRefreshInterval overrides proxy.queue.slot_refresh_interval for
+	// this endpoint; 0 = the queue-wide value.
+	SlotRefreshInterval time.Duration `yaml:"slot_refresh_interval"`
+	PreservePath        bool          `yaml:"preserve_path"`
+}
+
+// SlotGroupConfig is one capacity pool on an endpoint. A model joins the first
+// group with a matching glob pattern (* wildcard, case-insensitive).
+type SlotGroupConfig struct {
+	Name   string   `yaml:"name"`
+	Models []string `yaml:"models"`
+	// MaxConcurrent caps the group; 0 = the slots of its loaded models, then
+	// queue.default_slots.
+	MaxConcurrent int `yaml:"max_concurrent"`
 }
 
 // LoggingConfig holds logging configuration

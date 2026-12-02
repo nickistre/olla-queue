@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/thushan/olla/internal/core/constants"
 
 	"github.com/thushan/olla/internal/core/domain"
@@ -144,6 +146,8 @@ func (bi *BodyInspector) Inspect(ctx context.Context, r *http.Request, profile *
 		bi.logger.Debug("Extracted model name from request body", "model", modelName)
 	}
 
+	profile.InputCount = countInputs(buffer.Bytes())
+
 	// Detect required capabilities from the request
 	capabilities := bi.detectRequiredCapabilities(buffer.Bytes())
 	if capabilities != nil {
@@ -270,7 +274,8 @@ func (bi *BodyInspector) inspectLarge(r *http.Request, profile *domain.RequestPr
 	origBody := r.Body
 	tee := io.TeeReader(io.LimitReader(origBody, modelScanSize), captured)
 
-	modelName := extractTopLevelModelFieldFromReader(tee)
+	modelName, inputs := scanLargeBody(tee)
+	profile.InputCount = inputs
 
 	// Restore body: bytes the decoder read (captured via TeeReader) + remaining original body.
 	// The decoder may have stopped before the limit, so origBody still holds the unconsumed tail.
@@ -388,6 +393,160 @@ func extractTopLevelModelFieldFromReader(r io.Reader) string {
 	}
 
 	return ""
+}
+
+// countInputs counts the inputs in a complete body's top-level "input" (see
+// RequestProfile.InputCount). A flat number array is one pre-tokenised input, and an array of
+// objects (the Responses API, multimodal embeddings) is one request, not one per item.
+func countInputs(body []byte) int {
+	in := gjson.GetBytes(body, "input")
+	if !in.Exists() || in.Type == gjson.Null {
+		return 0
+	}
+	if !in.IsArray() {
+		return 1
+	}
+	n := 0
+	in.ForEach(func(_, v gjson.Result) bool {
+		if v.Type != gjson.String && !v.IsArray() {
+			n = 1
+			return false
+		}
+		n++
+		return true
+	})
+	return n
+}
+
+// scanLargeBody streams the top level of a body too large to buffer, returning the "model"
+// string and the input count (as countInputs). Large values are skipped token by token, so
+// nothing big is held. It stops once both are known, or once the model is known and a
+// "messages" key shows a chat request, which carries no input, so a vision request with its
+// model first still stops after a few bytes. A truncated or malformed body keeps whatever
+// was found before the break.
+func scanLargeBody(r io.Reader) (model string, inputs int) {
+	dec := json.NewDecoder(r)
+	tok, err := dec.Token()
+	if err != nil {
+		return "", 0
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return "", 0
+	}
+
+	inputSeen, chat := false, false
+	for dec.More() {
+		if model != "" && (inputSeen || chat) {
+			return model, inputs
+		}
+		keyTok, err := dec.Token()
+		if err != nil {
+			return model, inputs
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return model, inputs
+		}
+
+		switch {
+		case model == "" && strings.EqualFold(key, "model"):
+			var val json.RawMessage
+			if err := dec.Decode(&val); err != nil {
+				return model, inputs
+			}
+			// a non-string model is skipped, as in extractTopLevelModelFieldFromReader
+			_ = json.Unmarshal(val, &model)
+			continue
+		case !inputSeen && key == "input":
+			n, err := countInputTokens(dec)
+			if err != nil {
+				return model, inputs
+			}
+			inputs, inputSeen = n, true
+			continue
+		case key == "messages":
+			chat = true
+			if model != "" {
+				return model, inputs
+			}
+		}
+
+		if err := skipValueTokens(dec); err != nil {
+			return model, inputs
+		}
+	}
+	return model, inputs
+}
+
+// countInputTokens consumes the "input" value at dec's position and counts it the way
+// countInputs does, without buffering any element.
+func countInputTokens(dec *json.Decoder) (int, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return 0, err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		if tok == nil {
+			return 0, nil
+		}
+		return 1, nil
+	}
+	if delim != '[' {
+		// an object is one request whatever it holds
+		return 1, skipRest(dec)
+	}
+	n := 0
+	single := false
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return 0, err
+		}
+		switch v := tok.(type) {
+		case string:
+			n++
+		case json.Delim:
+			if v == '[' {
+				n++
+			} else {
+				single = true
+			}
+			if err := skipRest(dec); err != nil {
+				return 0, err
+			}
+		default:
+			single = true
+		}
+	}
+	// the closing ']'
+	if _, err := dec.Token(); err != nil {
+		return 0, err
+	}
+	if single {
+		return 1, nil
+	}
+	return n, nil
+}
+
+// skipRest consumes tokens up to and including the delimiter closing the object or array
+// whose opening delimiter was just read.
+func skipRest(dec *json.Decoder) error {
+	for depth := 1; depth > 0; {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+		}
+	}
+	return nil
 }
 
 // skipValueTokens advances dec past the next JSON value at the current read position.

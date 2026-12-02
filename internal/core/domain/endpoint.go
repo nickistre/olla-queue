@@ -18,6 +18,14 @@ const (
 	StatusStringRateLimited = "rate_limited"
 )
 
+// SlotGroup is one request-queue capacity pool on an endpoint; see
+// config.SlotGroupConfig.
+type SlotGroup struct {
+	Name          string   `json:"name"`
+	Models        []string `json:"models"`
+	MaxConcurrent int      `json:"max_concurrent"`
+}
+
 type Endpoint struct {
 	LastChecked   time.Time
 	NextCheckTime time.Time
@@ -44,14 +52,26 @@ type Endpoint struct {
 	AuthHeaderName string `json:"-"`
 	// AuthHeaderValue is the fully composed header value (e.g. "Bearer tok", "Basic base64(...)").
 	// Never serialised; leaking credentials through logs or status endpoints would be a security issue.
-	AuthHeaderValue     string `json:"-"`
-	LastLatency         time.Duration
-	CheckInterval       time.Duration
-	CheckTimeout        time.Duration
-	Priority            int
+	AuthHeaderValue string `json:"-"`
+	// SlotGroups partition the endpoint's models for the request queue.
+	SlotGroups    []SlotGroup `json:"-"`
+	LastLatency   time.Duration
+	CheckInterval time.Duration
+	CheckTimeout  time.Duration
+	Priority      int
+	// MaxConcurrent is the configured slot override for the request queue; 0 = automatic.
+	MaxConcurrent int
+	// QueueAfter is how long a request must have waited in the queue before it
+	// may use this endpoint; 0 = no delay.
+	QueueAfter time.Duration
+	// SlotRefreshInterval overrides the queue-wide slot discovery interval;
+	// 0 = the queue-wide value.
+	SlotRefreshInterval time.Duration
 	ConsecutiveFailures int
 	BackoffMultiplier   int
-	PreservePath        bool
+	// NoSlotDiscovery turns slot discovery off for this endpoint.
+	NoSlotDiscovery bool
+	PreservePath    bool
 }
 
 func (e *Endpoint) GetURLString() string {
@@ -126,4 +146,11 @@ type EndpointSelector interface {
 	Name() string
 	IncrementConnections(endpoint *Endpoint)
 	DecrementConnections(endpoint *Endpoint)
+}
+
+// EndpointFailureObserver is an optional EndpointSelector extension. The retry
+// handler calls EndpointFailed when a connection to the endpoint fails, before
+// it releases the attempt with DecrementConnections.
+type EndpointFailureObserver interface {
+	EndpointFailed(endpoint *Endpoint)
 }

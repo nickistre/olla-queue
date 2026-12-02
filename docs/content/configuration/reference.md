@@ -296,6 +296,7 @@ KV-cache affinity routing for multi-turn LLM conversations. See [Sticky Sessions
 | `sticky_sessions.max_sessions` | uint64 | `10000` | LRU capacity; oldest entry evicted when full |
 | `sticky_sessions.key_sources` | []string | `["session_header","prefix_hash","auth_header"]` | Ordered key source cascade; first match wins |
 | `sticky_sessions.prefix_hash_bytes` | int | `512` | Bytes of the messages field to hash for `prefix_hash` |
+| `sticky_sessions.hold_seconds` | int | `0` | With `proxy.queue` on: how long a request waits for its busy pinned backend (keeping its KV cache) before taking another. `0` = move at once. See [Hold for a busy sticky backend](../concepts/request-queue.md#hold-for-a-busy-sticky-backend) |
 
 **Environment Variable**: `OLLA_PROXY_STICKY_SESSIONS_ENABLED` (only `enabled` is exposed as an env var)
 
@@ -313,6 +314,46 @@ proxy:
       - "auth_header"           # hash of Authorization header
       # - "ip"                  # client IP (unreliable behind NAT)
     prefix_hash_bytes: 512
+```
+
+### Request Queue {#request-queue}
+
+Caps in-flight requests per endpoint and holds the overflow in a FIFO queue until a slot frees. See [Request Queue](../concepts/request-queue.md) for how slots are resolved and dispatched.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `queue.enabled` | bool | `false` | Enable the request queue (opt-in) |
+| `queue.max_size` | int | `100` | Most requests that may wait at once; more are rejected with 503 + `Retry-After` |
+| `queue.timeout` | duration | `60s` | Longest a request waits for a slot before a 503 + `Retry-After` |
+| `queue.default_slots` | int | `1` | Slots for an endpoint with no `max_concurrent` and no discovered count |
+| `queue.discover_slots` | bool | `true` | Read slot counts from llama.cpp `/props` and llama-swap's running models |
+| `queue.slot_refresh_interval` | duration | `30s` | How often the loaded-model list is refreshed; a model is probed for its slot count once per load, not every refresh |
+| `queue.track_external_load` | bool | `true` | Count slots a backend reports busy with other clients' traffic as taken (llama-swap `/api/events`, llama.cpp `/slots`). Needs `discover_slots` |
+| `queue.warm_first_max_wait` | duration | `10s` | Requests whose model is loaded run before ones that would load or swap a model, until a request has waited this long; then arrival order. `0` = strict arrival order |
+| `queue.swap_grace` | duration | `0s` | After a request for a loaded model finishes, requests that would swap it out wait this long for its next request. Must be shorter than `warm_first_max_wait`, which also caps it. `0` = off |
+| `queue.busy_poll_interval` | duration | `1s` | How often llama.cpp `/slots` is read for external load; llama-swap is watched live instead |
+
+**Environment Variables**: `OLLA_PROXY_QUEUE_ENABLED`, `OLLA_PROXY_QUEUE_MAX_SIZE`, `OLLA_PROXY_QUEUE_TIMEOUT`
+
+Example:
+
+```yaml
+proxy:
+  queue:
+    enabled: true
+    max_size: 100
+    timeout: 60s
+    default_slots: 1
+discovery:
+  static:
+    endpoints:
+      - name: gpu-box
+        url: http://192.168.0.10:8080
+        type: llamacpp          # slots discovered from /props total_slots
+      - name: ollama-box
+        url: http://192.168.0.11:11434
+        type: ollama
+        max_concurrent: 4       # matches OLLAMA_NUM_PARALLEL
 ```
 
 ## Discovery Configuration
@@ -350,6 +391,11 @@ discovery:
 | `static.endpoints[].model_filter` | object | No | Model filtering for this endpoint |
 | `static.endpoints[].auth` | object | No | Outbound authentication credentials (see below) |
 | `static.endpoints[].headers` | map[string]string | No | Custom outbound headers applied on every forwarded request |
+| `static.endpoints[].slot_groups` | list | No | Request queue capacity pools on this endpoint: each `{name, models: [globs], max_concurrent}`. A model joins the first matching group; see [Slot groups](../concepts/request-queue.md#slot-groups) |
+| `static.endpoints[].max_concurrent` | int | No | Request queue slot limit for this endpoint; `0` (default) = discover or use `proxy.queue.default_slots`. Only used when `proxy.queue.enabled` is true |
+| `static.endpoints[].queue_after` | duration | No | Makes this an [overflow endpoint](../concepts/request-queue.md#overflow-endpoints): a request uses it only after waiting this long in the queue, or when no other endpoint for it is up. `0` (default) = no delay. Needs `proxy.queue.enabled`; must be shorter than `proxy.queue.timeout` |
+| `static.endpoints[].slot_refresh_interval` | duration | No | Slot discovery interval for this endpoint; `0` (default) = `proxy.queue.slot_refresh_interval` |
+| `static.endpoints[].discover_slots` | bool | No | `false` turns slot discovery (and so external load tracking) off for this endpoint. Unset follows `proxy.queue.discover_slots`; `true` can't turn it on when that is off |
 
 #### Endpoint Authentication (`auth:`)
 
@@ -902,6 +948,9 @@ These control startup behaviour and are read before the YAML config is loaded.
 | `OLLA_PROXY_RETRY_MAX_ATTEMPTS` | `proxy.retry.max_attempts` | Integer. `0` tries every eligible endpoint once. |
 | `OLLA_PROXY_RETRY_NON_IDEMPOTENT` | `proxy.retry.non_idempotent` | `true` (default) or `false`. |
 | `OLLA_PROXY_STICKY_SESSIONS_ENABLED` | `proxy.sticky_sessions.enabled` | Only the master switch is exposed. Other sticky-session fields are YAML-only. |
+| `OLLA_PROXY_QUEUE_ENABLED` | `proxy.queue.enabled` | `true` or `false` (default). |
+| `OLLA_PROXY_QUEUE_MAX_SIZE` | `proxy.queue.max_size` | Integer, must be > 0 when the queue is enabled. |
+| `OLLA_PROXY_QUEUE_TIMEOUT` | `proxy.queue.timeout` | Go duration string. |
 
 ### Logging and Diagnostics
 

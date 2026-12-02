@@ -1139,3 +1139,103 @@ func TestLMStudioModelsReportsFamily(t *testing.T) {
 		}
 	}
 }
+
+func TestPropsTotalSlots(t *testing.T) {
+	t.Parallel()
+
+	// Without --total-slots, /props falls through to the root handler, which
+	// must not look like a llama.cpp props payload.
+	off := testServer(t)
+	resp := getURL(t, off.URL+"/props")
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(raw), "total_slots") {
+		t.Fatal("/props should not report total_slots without --total-slots")
+	}
+
+	srv := newServer(serverConfig{name: "slots", models: []string{"test-model"}, totalSlots: 3})
+	ts := httptest.NewServer(srv.handler())
+	t.Cleanup(ts.Close)
+
+	var props struct {
+		TotalSlots int `json:"total_slots"`
+	}
+	propsResp := getURL(t, ts.URL+"/props")
+	defer propsResp.Body.Close()
+	decodeJSON(t, propsResp, &props)
+	if props.TotalSlots != 3 {
+		t.Fatalf("total_slots = %d, want 3", props.TotalSlots)
+	}
+}
+
+func TestMockStatsPeakInFlight(t *testing.T) {
+	t.Parallel()
+	ts := testServer(t)
+	postJSON(t, ts.URL+"/_mock/behaviour", `{"mode":"slow","latency_ms":100}`).Body.Close()
+
+	const concurrent = 3
+	done := make(chan struct{}, concurrent)
+	for range concurrent {
+		go func() {
+			resp := postJSON(t, ts.URL+"/v1/chat/completions",
+				`{"model":"test-model","stream":false,"messages":[{"role":"user","content":"hi"}]}`)
+			resp.Body.Close()
+			done <- struct{}{}
+		}()
+	}
+	for range concurrent {
+		<-done
+	}
+
+	var stats struct {
+		InFlight     int64 `json:"in_flight"`
+		PeakInFlight int64 `json:"peak_in_flight"`
+	}
+	statsResp := getURL(t, ts.URL+"/_mock/stats")
+	defer statsResp.Body.Close()
+	decodeJSON(t, statsResp, &stats)
+	if stats.PeakInFlight != concurrent || stats.InFlight != 0 {
+		t.Fatalf("want peak %d and nothing in flight, got %+v", concurrent, stats)
+	}
+}
+
+func TestModelSlotsActsLikeLlamaSwap(t *testing.T) {
+	t.Parallel()
+	srv := newServer(serverConfig{name: "swap", models: []string{"qwen", "llama"}, modelSlots: map[string]int{"qwen": 2, "llama": 3}})
+	ts := httptest.NewServer(srv.handler())
+	t.Cleanup(ts.Close)
+
+	var running struct {
+		Running []struct{ Model, State string } `json:"running"`
+	}
+	runResp := getURL(t, ts.URL+"/running")
+	defer runResp.Body.Close()
+	decodeJSON(t, runResp, &running)
+	if len(running.Running) != 2 || running.Running[0].Model != "llama" || running.Running[0].State != "ready" {
+		t.Fatalf("/running = %+v", running)
+	}
+
+	var props struct {
+		TotalSlots int `json:"total_slots"`
+	}
+	qwenResp := getURL(t, ts.URL+"/props?model=qwen&autoload=false")
+	defer qwenResp.Body.Close()
+	decodeJSON(t, qwenResp, &props)
+	if props.TotalSlots != 2 {
+		t.Fatalf("qwen total_slots = %d, want 2", props.TotalSlots)
+	}
+	for path, want := range map[string]int{"/props": http.StatusBadRequest, "/props?model=gemma": http.StatusConflict} {
+		resp := getURL(t, ts.URL+path)
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s status = %d, want %d", path, resp.StatusCode, want)
+		}
+	}
+}
+
+func TestParseModelSlots(t *testing.T) {
+	got := parseModelSlots(" qwen=2, llama=3,bad,zero=0,=4")
+	if len(got) != 2 || got["qwen"] != 2 || got["llama"] != 3 {
+		t.Fatalf("parseModelSlots = %v", got)
+	}
+}

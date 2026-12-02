@@ -15,6 +15,9 @@ export interface Sample {
   totalRequests: number;
   totalBytes: number;
   activeConnections: number;
+  // Requests waiting in the request queue; null when the queue is off (or the
+  // backend predates it), so the chart can tell "off" from "empty".
+  queueDepth: number | null;
   // derived per-tick rates
   reqPerSec: number;
   bytesPerSec: number;
@@ -89,6 +92,8 @@ function buildSample(data: StatusResponse, now: number): Sample {
   const totalRequests = typeof sys.total_requests === 'number' ? sys.total_requests : 0;
   const totalBytes = parseTrafficBytes(sys.total_traffic);
   const activeConnections = typeof sys.active_connections === 'number' ? sys.active_connections : 0;
+  const q = data.queue;
+  const queueDepth = q && typeof q.depth === 'number' ? q.depth : null;
 
   let reqPerSec = 0;
   let bytesPerSec = 0;
@@ -100,7 +105,15 @@ function buildSample(data: StatusResponse, now: number): Sample {
     reqPerSec = computeRate(totalRequests - prev.totalRequests, dt);
     bytesPerSec = computeRate(totalBytes - prev.totalBytes, dt);
   }
-  return { t: now, totalRequests, totalBytes, activeConnections, reqPerSec, bytesPerSec };
+  return {
+    t: now,
+    totalRequests,
+    totalBytes,
+    activeConnections,
+    queueDepth,
+    reqPerSec,
+    bytesPerSec,
+  };
 }
 
 export const history = {
@@ -155,6 +168,7 @@ export const history = {
       totalRequests: 0,
       totalBytes: 0,
       activeConnections: 0,
+      queueDepth: null,
       reqPerSec: 0,
       bytesPerSec: 0,
       error: true,
