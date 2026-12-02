@@ -10,9 +10,6 @@ import (
 	"github.com/thushan/olla/internal/core/constants"
 )
 
-func boolPtr(b bool) *bool { return &b }
-func intPtr(i int) *int    { return &i }
-
 func TestParse_InputForms(t *testing.T) {
 	t.Parallel()
 
@@ -21,26 +18,26 @@ func TestParse_InputForms(t *testing.T) {
 		body string
 		want Intent
 	}{
-		{"reasoning.enabled", `{"reasoning":{"enabled":true}}`, Intent{Enabled: boolPtr(true)}},
-		{"reasoning.effort", `{"reasoning":{"effort":"high"}}`, Intent{Enabled: boolPtr(true), Effort: "high"}},
-		{"reasoning.effort none", `{"reasoning":{"effort":"none"}}`, Intent{Enabled: boolPtr(false), Effort: "none"}},
-		{"reasoning.max_tokens", `{"reasoning":{"max_tokens":2048}}`, Intent{Budget: intPtr(2048)}},
-		{"reasoning.exclude", `{"reasoning":{"exclude":true}}`, Intent{Exclude: boolPtr(true)}},
-		{"reasoning_effort", `{"reasoning_effort":"low"}`, Intent{Enabled: boolPtr(true), Effort: "low"}},
-		{"reasoning_effort none", `{"reasoning_effort":"none"}`, Intent{Enabled: boolPtr(false), Effort: "none"}},
-		{"reasoning_effort ultra is max", `{"reasoning_effort":"Ultra"}`, Intent{Enabled: boolPtr(true), Effort: "max"}},
-		{"enable_thinking", `{"chat_template_kwargs":{"enable_thinking":false}}`, Intent{Enabled: boolPtr(false), Effort: "none"}},
-		{"kwargs thinking", `{"chat_template_kwargs":{"thinking":true}}`, Intent{Enabled: boolPtr(true)}},
-		{"kwargs reasoning_effort", `{"chat_template_kwargs":{"reasoning_effort":"medium"}}`, Intent{Enabled: boolPtr(true), Effort: "medium"}},
-		{"reasoning_budget_tokens", `{"reasoning_budget_tokens":512}`, Intent{Budget: intPtr(512)}},
-		{"reasoning_budget_tokens zero is off", `{"reasoning_budget_tokens":0}`, Intent{Enabled: boolPtr(false), Effort: "none"}},
+		{"reasoning.enabled", `{"reasoning":{"enabled":true}}`, Intent{Enabled: new(true)}},
+		{"reasoning.effort", `{"reasoning":{"effort":"high"}}`, Intent{Enabled: new(true), Effort: "high"}},
+		{"reasoning.effort none", `{"reasoning":{"effort":"none"}}`, Intent{Enabled: new(false), Effort: "none"}},
+		{"reasoning.max_tokens", `{"reasoning":{"max_tokens":2048}}`, Intent{Budget: new(2048)}},
+		{"reasoning.exclude", `{"reasoning":{"exclude":true}}`, Intent{Exclude: new(true)}},
+		{"reasoning_effort", `{"reasoning_effort":"low"}`, Intent{Enabled: new(true), Effort: "low"}},
+		{"reasoning_effort none", `{"reasoning_effort":"none"}`, Intent{Enabled: new(false), Effort: "none"}},
+		{"reasoning_effort ultra is max", `{"reasoning_effort":"Ultra"}`, Intent{Enabled: new(true), Effort: "max"}},
+		{"enable_thinking", `{"chat_template_kwargs":{"enable_thinking":false}}`, Intent{Enabled: new(false), Effort: "none"}},
+		{"kwargs thinking", `{"chat_template_kwargs":{"thinking":true}}`, Intent{Enabled: new(true)}},
+		{"kwargs reasoning_effort", `{"chat_template_kwargs":{"reasoning_effort":"medium"}}`, Intent{Enabled: new(true), Effort: "medium"}},
+		{"reasoning_budget_tokens", `{"reasoning_budget_tokens":512}`, Intent{Budget: new(512)}},
+		{"reasoning_budget_tokens zero is off", `{"reasoning_budget_tokens":0}`, Intent{Enabled: new(false), Effort: "none"}},
 		{"reasoning_budget_tokens unlimited", `{"reasoning_budget_tokens":-1}`, Intent{}},
-		{"thinking_budget_tokens", `{"thinking_budget_tokens":100}`, Intent{Budget: intPtr(100)}},
-		{"thinking_token_budget", `{"thinking_token_budget":200}`, Intent{Budget: intPtr(200)}},
-		{"thinking_budget", `{"thinking_budget":300}`, Intent{Budget: intPtr(300)}},
-		{"include_reasoning false", `{"include_reasoning":false}`, Intent{Exclude: boolPtr(true)}},
-		{"think bool", `{"think":true}`, Intent{Enabled: boolPtr(true)}},
-		{"think level", `{"think":"high"}`, Intent{Enabled: boolPtr(true), Effort: "high"}},
+		{"thinking_budget_tokens", `{"thinking_budget_tokens":100}`, Intent{Budget: new(100)}},
+		{"thinking_token_budget", `{"thinking_token_budget":200}`, Intent{Budget: new(200)}},
+		{"thinking_budget", `{"thinking_budget":300}`, Intent{Budget: new(300)}},
+		{"include_reasoning false", `{"include_reasoning":false}`, Intent{Exclude: new(true)}},
+		{"think bool", `{"think":true}`, Intent{Enabled: new(true)}},
+		{"think level", `{"think":"high"}`, Intent{Enabled: new(true), Effort: "high"}},
 	}
 
 	for _, tt := range tests {
@@ -89,79 +86,79 @@ func TestParse_Precedence(t *testing.T) {
 			name:          "object effort beats flat effort",
 			body:          `{"reasoning":{"effort":"low"},"reasoning_effort":"high"}`,
 			wantEffort:    "low",
-			wantEnabled:   boolPtr(true),
+			wantEnabled:   new(true),
 			wantConflicts: []string{"reasoning_effort"},
 		},
 		{
 			name:        "agreeing sources are not conflicts",
 			body:        `{"reasoning":{"effort":"high"},"reasoning_effort":"high","chat_template_kwargs":{"enable_thinking":true}}`,
 			wantEffort:  "high",
-			wantEnabled: boolPtr(true),
+			wantEnabled: new(true),
 		},
 		{
 			name:          "flat effort beats kwargs",
 			body:          `{"reasoning_effort":"medium","chat_template_kwargs":{"reasoning_effort":"low"}}`,
 			wantEffort:    "medium",
-			wantEnabled:   boolPtr(true),
+			wantEnabled:   new(true),
 			wantConflicts: []string{"chat_template_kwargs.reasoning_effort"},
 		},
 		{
 			name:          "effort implies on, beating a kwargs off switch",
 			body:          `{"reasoning_effort":"high","chat_template_kwargs":{"enable_thinking":false}}`,
 			wantEffort:    "high",
-			wantEnabled:   boolPtr(true),
+			wantEnabled:   new(true),
 			wantConflicts: []string{"chat_template_kwargs.enable_thinking"},
 		},
 		{
 			name:          "disabled with an effort other than none",
 			body:          `{"reasoning":{"enabled":false,"effort":"high"}}`,
 			wantEffort:    "none",
-			wantEnabled:   boolPtr(false),
+			wantEnabled:   new(false),
 			wantConflicts: []string{"reasoning.effort"},
 		},
 		{
 			name:          "object off beats flat effort",
 			body:          `{"reasoning":{"enabled":false},"reasoning_effort":"high"}`,
 			wantEffort:    "none",
-			wantEnabled:   boolPtr(false),
+			wantEnabled:   new(false),
 			wantConflicts: []string{"reasoning_effort"},
 		},
 		{
 			name:          "explicit on drops an effort of none",
 			body:          `{"reasoning":{"enabled":true},"reasoning_effort":"none"}`,
-			wantEnabled:   boolPtr(true),
+			wantEnabled:   new(true),
 			wantConflicts: []string{"reasoning_effort"},
 		},
 		{
 			name:          "object budget beats backend budget",
 			body:          `{"reasoning":{"max_tokens":1000},"reasoning_budget_tokens":50}`,
-			wantBudget:    intPtr(1000),
+			wantBudget:    new(1000),
 			wantConflicts: []string{"reasoning_budget_tokens"},
 		},
 		{
 			name:          "backend budgets in order",
 			body:          `{"reasoning_budget_tokens":10,"thinking_budget":20}`,
-			wantBudget:    intPtr(10),
+			wantBudget:    new(10),
 			wantConflicts: []string{"thinking_budget"},
 		},
 		{
 			name:          "object exclude beats include_reasoning",
 			body:          `{"reasoning":{"exclude":false},"include_reasoning":false}`,
-			wantExclude:   boolPtr(false),
+			wantExclude:   new(false),
 			wantConflicts: []string{"include_reasoning"},
 		},
 		{
 			name:          "kwargs beat think",
 			body:          `{"chat_template_kwargs":{"enable_thinking":true},"think":false}`,
-			wantEnabled:   boolPtr(true),
+			wantEnabled:   new(true),
 			wantConflicts: []string{"think"},
 		},
 		{
 			name:          "budget zero conflicts with an effort",
 			body:          `{"reasoning_effort":"low","reasoning_budget_tokens":0}`,
 			wantEffort:    "low",
-			wantEnabled:   boolPtr(true),
-			wantBudget:    intPtr(0),
+			wantEnabled:   new(true),
+			wantBudget:    new(0),
 			wantConflicts: []string{"reasoning_budget_tokens"},
 		},
 	}

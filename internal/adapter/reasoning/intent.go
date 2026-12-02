@@ -3,6 +3,7 @@ package reasoning
 import (
 	"bytes"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -78,14 +79,7 @@ func (in Intent) Formats() []string {
 	out := make([]string, 0, 2)
 	for _, f := range in.inputs {
 		name := formatOf(f)
-		found := false
-		for _, o := range out {
-			if o == name {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.Contains(out, name) {
 			out = append(out, name)
 		}
 	}

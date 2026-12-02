@@ -345,11 +345,11 @@ func (t *Translator) convertSystemPrompt(systemPrompt any) any {
 // disabled config is dropped, since off already settles it and keeping it
 // would surface a conflict the client never wrote. Returns nil when neither
 // is set.
-func convertReasoning(thinking, outputConfig interface{}) map[string]interface{} {
-	out := make(map[string]interface{}, 3)
+func convertReasoning(thinking, outputConfig any) map[string]any {
+	out := make(map[string]any, 3)
 
 	disabled := false
-	if t, ok := thinking.(map[string]interface{}); ok {
+	if t, ok := thinking.(map[string]any); ok {
 		switch typ, _ := t["type"].(string); typ {
 		case "enabled":
 			out["enabled"] = true
@@ -364,7 +364,7 @@ func convertReasoning(thinking, outputConfig interface{}) map[string]interface{}
 		}
 	}
 
-	if oc, ok := outputConfig.(map[string]interface{}); ok && !disabled {
+	if oc, ok := outputConfig.(map[string]any); ok && !disabled {
 		if effort, ok := oc["effort"].(string); ok && effort != "" {
 			out["effort"] = effort
 		}
