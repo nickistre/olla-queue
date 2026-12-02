@@ -364,7 +364,12 @@ type EndpointConfig struct {
 	// DiscoverSlots false turns slot discovery off for this endpoint (no
 	// /running, /props or /models probes, so no external load tracking
 	// either). Unset follows proxy.queue.discover_slots.
-	DiscoverSlots  *bool  `yaml:"discover_slots"`
+	DiscoverSlots *bool `yaml:"discover_slots"`
+	// StickySessions false keeps sticky sessions from pinning to this
+	// endpoint: a request served here leaves the conversation's pin where it
+	// was, so an overflow node never takes over a local node's KV cache.
+	// Unset or true = normal sticky behaviour.
+	StickySessions *bool  `yaml:"sticky_sessions"`
 	URL            string `yaml:"url"`
 	Name           string `yaml:"name"`
 	Type           string `yaml:"type"`

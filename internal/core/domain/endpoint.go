@@ -69,6 +69,9 @@ type Endpoint struct {
 	SlotRefreshInterval time.Duration
 	ConsecutiveFailures int
 	BackoffMultiplier   int
+	// NoSticky stops sticky sessions pinning to this endpoint; requests it
+	// serves leave any existing pin in place.
+	NoSticky bool
 	// NoSlotDiscovery turns slot discovery off for this endpoint.
 	NoSlotDiscovery bool
 	PreservePath    bool
