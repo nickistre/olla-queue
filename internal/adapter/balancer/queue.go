@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -1295,12 +1296,7 @@ func (q *QueueWrapper) drainingLocked(ep *domain.Endpoint, model string, now tim
 }
 
 func (q *QueueWrapper) anyUpLocked(endpoints []*domain.Endpoint) bool {
-	for _, ep := range endpoints {
-		if q.upLocked(ep) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(endpoints, q.upLocked)
 }
 
 // modelStatsLocked lists every model on ep with a reported limit or a slot in
@@ -1588,9 +1584,7 @@ func (q *QueueWrapper) Stats() QueueStats {
 	for _, ep := range configured {
 		listed[ep.URLString] = ep
 	}
-	for url, ep := range q.known {
-		listed[url] = ep
-	}
+	maps.Copy(listed, q.known)
 	eps := make([]QueueEndpointStats, 0, len(listed))
 	names := make(map[string]string, len(listed))
 	for url, ep := range listed {

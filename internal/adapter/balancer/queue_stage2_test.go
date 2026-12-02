@@ -32,7 +32,7 @@ func TestQueue_StickyHoldWaitsForBusyPinnedEndpoint(t *testing.T) {
 	eps := []*domain.Endpoint{a, b}
 	q.SetStickyHold(pins{"conv-1": a.URLString}.peek, time.Minute)
 
-	busy, err := q.Select(context.Background(), []*domain.Endpoint{a})
+	busy, err := q.Select(t.Context(), []*domain.Endpoint{a})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestQueue_StickyHoldLapsesToAnyFreeEndpoint(t *testing.T) {
 	b := makeEndpoint("b", "http://b:1")
 	q.SetStickyHold(pins{"conv-1": a.URLString}.peek, 60*time.Millisecond)
 
-	if _, err := q.Select(context.Background(), []*domain.Endpoint{a}); err != nil {
+	if _, err := q.Select(t.Context(), []*domain.Endpoint{a}); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -94,7 +94,7 @@ func TestQueue_NoHoldWithoutPinOrWhenOff(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			q := makeQueue(t, defaultQueueConfig())
 			q.SetStickyHold(tc.peek, tc.hold)
-			if _, err := q.Select(context.Background(), []*domain.Endpoint{a}); err != nil {
+			if _, err := q.Select(t.Context(), []*domain.Endpoint{a}); err != nil {
 				t.Fatal(err)
 			}
 			ep, err := q.Select(stickyCtx("conv-1", ""), []*domain.Endpoint{a, b})
@@ -222,7 +222,7 @@ func TestQueue_StickyHoldWithRealStickyWrapper(t *testing.T) {
 	eps := []*domain.Endpoint{a, b}
 
 	// Turn one pins the conversation to whichever endpoint the strategy picks.
-	ctx1, _ := injectKey(context.Background(), "conv-9", "session_header")
+	ctx1, _ := injectKey(t.Context(), "conv-9", "session_header")
 	first, err := q.Select(ctx1, eps)
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestQueue_StickyHoldWithRealStickyWrapper(t *testing.T) {
 
 	// Turn two arrives while turn one still runs: the other endpoint is free,
 	// but the request holds for the pinned one.
-	ctx2, outcome := injectKey(context.Background(), "conv-9", "session_header")
+	ctx2, outcome := injectKey(t.Context(), "conv-9", "session_header")
 	ch := selectAsync(ctx2, q, eps)
 	waitForDepth(t, q, 1)
 
@@ -266,7 +266,7 @@ func TestQueue_StickyHoldLapseCountsMovedWithRealStickyWrapper(t *testing.T) {
 	b := makeEndpoint("b", "http://b:1")
 	eps := []*domain.Endpoint{a, b}
 
-	ctx1, _ := injectKey(context.Background(), "conv-7", "session_header")
+	ctx1, _ := injectKey(t.Context(), "conv-7", "session_header")
 	first, err := q.Select(ctx1, eps)
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +277,7 @@ func TestQueue_StickyHoldLapseCountsMovedWithRealStickyWrapper(t *testing.T) {
 	}
 
 	// Turn one stays busy, so turn two waits out its hold and moves.
-	ctx2, outcome := injectKey(context.Background(), "conv-7", "session_header")
+	ctx2, outcome := injectKey(t.Context(), "conv-7", "session_header")
 	r := mustReceive(t, selectAsync(ctx2, q, eps))
 	if r.err != nil || r.endpoint.URLString != other {
 		t.Fatalf("after the hold turn two should move to %s: %+v", other, r)

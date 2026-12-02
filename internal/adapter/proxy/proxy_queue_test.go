@@ -51,9 +51,7 @@ func TestAllProxies_Queue(t *testing.T) {
 			var wg sync.WaitGroup
 			var waited atomic.Int32
 			for range requests {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					req, stats, rlog := createTestRequestWithBody(http.MethodPost, "/v1/chat/completions", `{"model":"m"}`)
 					ctx := context.WithValue(req.Context(), constants.ContextQueueOutcomeKey, &domain.QueueOutcome{})
 					req = req.WithContext(ctx)
@@ -68,7 +66,7 @@ func TestAllProxies_Queue(t *testing.T) {
 					if w.Header().Get(constants.HeaderXOllaQueueWaitMs) != "" {
 						waited.Add(1)
 					}
-				}()
+				})
 			}
 			wg.Wait()
 
@@ -110,8 +108,7 @@ func TestAllProxies_QueueFullRejects(t *testing.T) {
 			// One request holds the slot, one waits; the third must be turned away.
 			var wg sync.WaitGroup
 			for range 2 {
-				wg.Add(1)
-				go func() { defer wg.Done(); _ = send() }()
+				wg.Go(func() { _ = send() })
 			}
 			deadline := time.Now().Add(2 * time.Second)
 			for queue.Stats().Depth != 1 && time.Now().Before(deadline) {

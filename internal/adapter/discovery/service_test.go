@@ -569,7 +569,7 @@ func TestDiscoverEndpointRunsModelsUpdatedHookOnSuccessOnly(t *testing.T) {
 		var got *domain.Endpoint
 		service.SetModelsUpdatedFn(func(e *domain.Endpoint) { got = e })
 
-		_ = service.DiscoverEndpoint(context.Background(), ep)
+		_ = service.DiscoverEndpoint(t.Context(), ep)
 		if failing && got != nil {
 			t.Fatal("hook ran after a failed discovery")
 		}

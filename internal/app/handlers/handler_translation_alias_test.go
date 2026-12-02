@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -95,7 +94,7 @@ func TestPrepareProxyContext_InputCount(t *testing.T) {
 		r.ContentLength = int64(len(body))
 		require.NoError(t, profileBody(r, profile))
 		pr := &proxyRequest{model: "nomic", profile: profile, stats: &ports.RequestStats{}}
-		_, r = app.prepareProxyContext(context.Background(), r, pr)
+		_, r = app.prepareProxyContext(t.Context(), r, pr)
 		return r.Context().Value(constants.ContextInputCountKey)
 	}
 

@@ -29,7 +29,7 @@ func batchQueue(t *testing.T, res SlotResolver) *QueueWrapper {
 }
 
 func TestQueue_BatchTakesEverySlotOnLlamaCpp(t *testing.T) {
-	q := batchQueue(t, kindSlots{kind: backendLlamaCpp, modelSlots: modelSlots{endpoint: 4}})
+	q := batchQueue(t, kindSlots{kind: backendLlamaCpp, endpoint: 4})
 	node := makeEndpoint("embed", "http://embed:8080")
 	eps := []*domain.Endpoint{node}
 
@@ -48,7 +48,7 @@ func TestQueue_BatchTakesEverySlotOnLlamaCpp(t *testing.T) {
 }
 
 func TestQueue_SmallBatchLeavesRoom(t *testing.T) {
-	q := batchQueue(t, kindSlots{kind: backendLlamaCpp, modelSlots: modelSlots{endpoint: 4}})
+	q := batchQueue(t, kindSlots{kind: backendLlamaCpp, endpoint: 4})
 	eps := []*domain.Endpoint{makeEndpoint("embed", "http://embed:8080")}
 
 	if _, err := q.Select(batchCtx("nomic", 2), eps); err != nil {
@@ -66,7 +66,7 @@ func TestQueue_SmallBatchLeavesRoom(t *testing.T) {
 }
 
 func TestQueue_BatchNeedsOnlyOneFreeSlot(t *testing.T) {
-	q := batchQueue(t, kindSlots{kind: backendLlamaCpp, modelSlots: modelSlots{endpoint: 4}})
+	q := batchQueue(t, kindSlots{kind: backendLlamaCpp, endpoint: 4})
 	eps := []*domain.Endpoint{makeEndpoint("embed", "http://embed:8080")}
 
 	for range 3 {
@@ -84,7 +84,7 @@ func TestQueue_BatchNeedsOnlyOneFreeSlot(t *testing.T) {
 }
 
 func TestQueue_BatchReleaseFreesItsWeight(t *testing.T) {
-	q := batchQueue(t, kindSlots{kind: backendLlamaCpp, modelSlots: modelSlots{endpoint: 4, models: map[string]int{"nomic": 4}}})
+	q := batchQueue(t, kindSlots{kind: backendLlamaCpp, endpoint: 4, models: map[string]int{"nomic": 4}})
 	eps := []*domain.Endpoint{makeEndpoint("embed", "http://embed:8080")}
 
 	got, err := q.Select(batchCtx("nomic", 9), eps)
@@ -110,10 +110,9 @@ func TestQueue_BatchReleaseFreesItsWeight(t *testing.T) {
 }
 
 func TestQueue_LlamaSwapFeedCountsRequests(t *testing.T) {
-	q := batchQueue(t, kindSlots{kind: backendLlamaSwap, modelSlots: modelSlots{
+	q := batchQueue(t, kindSlots{kind: backendLlamaSwap,
 		endpoint: 4, models: map[string]int{"nomic": 4},
-		loaded: map[string][]string{"http://taki:8080": {"nomic"}},
-	}})
+		loaded: map[string][]string{"http://taki:8080": {"nomic"}}})
 	node := makeEndpoint("taki", "http://taki:8080")
 
 	if _, err := q.Select(batchCtx("nomic", 64), []*domain.Endpoint{node}); err != nil {

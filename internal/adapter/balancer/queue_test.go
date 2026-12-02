@@ -3,6 +3,7 @@ package balancer
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -65,7 +66,7 @@ func TestQueue_FastPathUntilSlotsFull(t *testing.T) {
 	eps := []*domain.Endpoint{a}
 
 	for i := range 2 {
-		ep, err := q.Select(context.Background(), eps)
+		ep, err := q.Select(t.Context(), eps)
 		if err != nil || ep == nil || ep.URLString != a.URLString {
 			t.Fatalf("select %d: got %v, %v", i, ep, err)
 		}
@@ -74,7 +75,7 @@ func TestQueue_FastPathUntilSlotsFull(t *testing.T) {
 		t.Fatalf("fast path should not enqueue: %+v", s)
 	}
 
-	ch := selectAsync(context.Background(), q, eps)
+	ch := selectAsync(t.Context(), q, eps)
 	waitForDepth(t, q, 1)
 
 	q.DecrementConnections(a)
@@ -88,7 +89,7 @@ func TestQueue_FIFOOrder(t *testing.T) {
 	a := makeEndpoint("a", "http://a:1")
 	eps := []*domain.Endpoint{a}
 
-	if _, err := q.Select(context.Background(), eps); err != nil {
+	if _, err := q.Select(t.Context(), eps); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,7 +100,7 @@ func TestQueue_FIFOOrder(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if _, err := q.Select(context.Background(), eps); err != nil {
+			if _, err := q.Select(t.Context(), eps); err != nil {
 				t.Error(err)
 				return
 			}
@@ -125,13 +126,13 @@ func TestQueue_SkipsWaiterWhoseEndpointsAreFull(t *testing.T) {
 
 	// Fill both, then queue a request for a (head) and one for b (behind it).
 	for _, ep := range []*domain.Endpoint{a, b} {
-		if _, err := q.Select(context.Background(), []*domain.Endpoint{ep}); err != nil {
+		if _, err := q.Select(t.Context(), []*domain.Endpoint{ep}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	forA := selectAsync(context.Background(), q, []*domain.Endpoint{a})
+	forA := selectAsync(t.Context(), q, []*domain.Endpoint{a})
 	waitForDepth(t, q, 1)
-	forB := selectAsync(context.Background(), q, []*domain.Endpoint{b})
+	forB := selectAsync(t.Context(), q, []*domain.Endpoint{b})
 	waitForDepth(t, q, 2)
 
 	// Freeing b must serve the request behind the head, not wait on a.
@@ -156,12 +157,12 @@ func TestQueue_Timeout(t *testing.T) {
 	q := makeQueue(t, cfg)
 	a := makeEndpoint("a", "http://a:1")
 	eps := []*domain.Endpoint{a}
-	if _, err := q.Select(context.Background(), eps); err != nil {
+	if _, err := q.Select(t.Context(), eps); err != nil {
 		t.Fatal(err)
 	}
 
 	outcome := &domain.QueueOutcome{}
-	ctx := context.WithValue(context.Background(), constants.ContextQueueOutcomeKey, outcome)
+	ctx := context.WithValue(t.Context(), constants.ContextQueueOutcomeKey, outcome)
 	_, err := q.Select(ctx, eps)
 	if !errors.Is(err, ErrQueueTimeout) {
 		t.Fatalf("want ErrQueueTimeout, got %v", err)
@@ -178,11 +179,11 @@ func TestQueue_ContextCancelLeavesQueue(t *testing.T) {
 	q := makeQueue(t, defaultQueueConfig())
 	a := makeEndpoint("a", "http://a:1")
 	eps := []*domain.Endpoint{a}
-	if _, err := q.Select(context.Background(), eps); err != nil {
+	if _, err := q.Select(t.Context(), eps); err != nil {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	ch := selectAsync(ctx, q, eps)
 	waitForDepth(t, q, 1)
 	cancel()
@@ -192,7 +193,7 @@ func TestQueue_ContextCancelLeavesQueue(t *testing.T) {
 
 	// The slot must still be reusable exactly once after release.
 	q.DecrementConnections(a)
-	if _, err := q.Select(context.Background(), eps); err != nil {
+	if _, err := q.Select(t.Context(), eps); err != nil {
 		t.Fatal(err)
 	}
 	if s := q.Stats(); s.Cancelled != 1 || s.Endpoints[0].InUse != 1 {
@@ -206,13 +207,13 @@ func TestQueue_RejectsWhenFull(t *testing.T) {
 	q := makeQueue(t, cfg)
 	a := makeEndpoint("a", "http://a:1")
 	eps := []*domain.Endpoint{a}
-	if _, err := q.Select(context.Background(), eps); err != nil {
+	if _, err := q.Select(t.Context(), eps); err != nil {
 		t.Fatal(err)
 	}
-	ch := selectAsync(context.Background(), q, eps)
+	ch := selectAsync(t.Context(), q, eps)
 	waitForDepth(t, q, 1)
 
-	if _, err := q.Select(context.Background(), eps); !errors.Is(err, ErrQueueFull) {
+	if _, err := q.Select(t.Context(), eps); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("want ErrQueueFull, got %v", err)
 	}
 	q.DecrementConnections(a)
@@ -224,13 +225,13 @@ func TestQueue_PurgeDeadEndpointsFailsStrandedWaiters(t *testing.T) {
 	a := makeEndpoint("a", "http://a:1")
 	b := makeEndpoint("b", "http://b:1")
 	for _, ep := range []*domain.Endpoint{a, b} {
-		if _, err := q.Select(context.Background(), []*domain.Endpoint{ep}); err != nil {
+		if _, err := q.Select(t.Context(), []*domain.Endpoint{ep}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	forA := selectAsync(context.Background(), q, []*domain.Endpoint{a})
+	forA := selectAsync(t.Context(), q, []*domain.Endpoint{a})
 	waitForDepth(t, q, 1)
-	forB := selectAsync(context.Background(), q, []*domain.Endpoint{b})
+	forB := selectAsync(t.Context(), q, []*domain.Endpoint{b})
 	waitForDepth(t, q, 2)
 
 	q.PurgeDeadEndpoints([]*domain.Endpoint{b})
@@ -248,16 +249,16 @@ func TestQueue_StopFailsWaiters(t *testing.T) {
 	q := makeQueue(t, defaultQueueConfig())
 	a := makeEndpoint("a", "http://a:1")
 	eps := []*domain.Endpoint{a}
-	if _, err := q.Select(context.Background(), eps); err != nil {
+	if _, err := q.Select(t.Context(), eps); err != nil {
 		t.Fatal(err)
 	}
-	ch := selectAsync(context.Background(), q, eps)
+	ch := selectAsync(t.Context(), q, eps)
 	waitForDepth(t, q, 1)
 	q.Stop()
 	if r := mustReceive(t, ch); !errors.Is(r.err, ErrQueueClosed) {
 		t.Fatalf("want ErrQueueClosed, got %+v", r)
 	}
-	if _, err := q.Select(context.Background(), eps); !errors.Is(err, ErrQueueClosed) {
+	if _, err := q.Select(t.Context(), eps); !errors.Is(err, ErrQueueClosed) {
 		t.Fatalf("select after stop: %v", err)
 	}
 }
@@ -266,7 +267,7 @@ func TestQueue_NoRoutableEndpointsDoesNotQueue(t *testing.T) {
 	q := makeQueue(t, defaultQueueConfig())
 	a := makeEndpoint("a", "http://a:1")
 	a.Status = domain.StatusOffline
-	if _, err := q.Select(context.Background(), []*domain.Endpoint{a}); err == nil {
+	if _, err := q.Select(t.Context(), []*domain.Endpoint{a}); err == nil {
 		t.Fatal("expected the inner selector's error")
 	}
 	if q.Stats().Enqueued != 0 {
@@ -291,10 +292,10 @@ func TestQueue_WakeAfterCapacityGrows(t *testing.T) {
 	t.Cleanup(q.Stop)
 	a := makeEndpoint("a", "http://a:1")
 	eps := []*domain.Endpoint{a}
-	if _, err := q.Select(context.Background(), eps); err != nil {
+	if _, err := q.Select(t.Context(), eps); err != nil {
 		t.Fatal(err)
 	}
-	ch := selectAsync(context.Background(), q, eps)
+	ch := selectAsync(t.Context(), q, eps)
 	waitForDepth(t, q, 1)
 
 	q.mu.Lock()
@@ -325,7 +326,7 @@ func TestQueue_StressNeverExceedsSlots(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			ctx := context.Background()
+			ctx := t.Context()
 			if i%7 == 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(i%5)*time.Millisecond)
@@ -361,7 +362,7 @@ func TestQueue_StatsListsWaitersWithCallerAndPin(t *testing.T) {
 	q := makeQueue(t, defaultQueueConfig())
 	a := makeEndpoint("node-a", "http://a:1")
 	eps := []*domain.Endpoint{a}
-	if _, err := q.Select(context.Background(), eps); err != nil {
+	if _, err := q.Select(t.Context(), eps); err != nil {
 		t.Fatal(err)
 	}
 	q.SetPinLookup(func(keys []string) map[string]string {
@@ -375,7 +376,7 @@ func TestQueue_StatsListsWaitersWithCallerAndPin(t *testing.T) {
 	})
 
 	enqueue := func(id, ip, key string) <-chan queueResult {
-		ctx := context.WithValue(context.Background(), constants.ContextQueueCallerKey,
+		ctx := context.WithValue(t.Context(), constants.ContextQueueCallerKey,
 			&domain.QueueCaller{RequestID: id, ClientIP: ip, Model: "qwen", UserAgent: "curl/8"})
 		if key != "" {
 			ctx = context.WithValue(ctx, constants.ContextStickyKeyKey, key)
@@ -434,10 +435,8 @@ func (m modelSlots) ModelState(ep *domain.Endpoint, model string) ModelState {
 	if !ok {
 		return ModelStateUnknown
 	}
-	for _, l := range list {
-		if l == model {
-			return ModelStateLoaded
-		}
+	if slices.Contains(list, model) {
+		return ModelStateLoaded
 	}
 	return ModelStateCold
 }
@@ -555,9 +554,7 @@ func TestQueue_StressPerModelNeverExceedsSlots(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 150 {
 		model := []string{"a", "b", "c"}[i%3]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			ep, err := q.Select(modelCtx(model), eps)
 			if err != nil {
 				return
@@ -572,7 +569,7 @@ func TestQueue_StressPerModelNeverExceedsSlots(t *testing.T) {
 			perModel[model].Add(-1)
 			total.Add(-1)
 			q.DecrementConnections(ep)
-		}()
+		})
 	}
 	wg.Wait()
 	s := q.Stats()
@@ -606,7 +603,7 @@ func TestQueue_StatsListsConfiguredEndpointsNotYetSeen(t *testing.T) {
 	q.SetEndpointLister(func(context.Context) ([]*domain.Endpoint, error) {
 		return []*domain.Endpoint{local, overflow}, nil
 	})
-	if _, err := q.Select(context.Background(), []*domain.Endpoint{local}); err != nil {
+	if _, err := q.Select(t.Context(), []*domain.Endpoint{local}); err != nil {
 		t.Fatal(err)
 	}
 

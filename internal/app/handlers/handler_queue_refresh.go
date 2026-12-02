@@ -57,9 +57,9 @@ func cloneRoutingProfile(p *domain.RequestProfile) *domain.RequestProfile {
 	c := *p
 	c.SupportedBy = slices.Clone(p.SupportedBy)
 	c.ProviderScope = slices.Clone(p.ProviderScope)
-	c.InspectionMeta = xsync.NewMap[string, interface{}]()
+	c.InspectionMeta = xsync.NewMap[string, any]()
 	if p.InspectionMeta != nil {
-		p.InspectionMeta.Range(func(k string, v interface{}) bool {
+		p.InspectionMeta.Range(func(k string, v any) bool {
 			c.InspectionMeta.Store(k, v)
 			return true
 		})

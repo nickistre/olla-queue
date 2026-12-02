@@ -101,9 +101,7 @@ func NewBusyTracker(disc *SlotDiscoverer, sink func(ep *domain.Endpoint, b Backe
 
 // Start begins polling and watching. Stop ends everything it started.
 func (t *BusyTracker) Start() {
-	t.wg.Add(1)
-	go func() {
-		defer t.wg.Done()
+	t.wg.Go(func() {
 		ticker := time.NewTicker(t.interval)
 		defer ticker.Stop()
 		for {
@@ -114,7 +112,7 @@ func (t *BusyTracker) Start() {
 				return
 			}
 		}
-	}()
+	})
 }
 
 // Stop ends polling and every llama-swap feed. Safe to call more than once.
@@ -162,11 +160,9 @@ func (t *BusyTracker) tick() {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		t.watchers[url] = cancel
-		t.wg.Add(1)
-		go func() {
-			defer t.wg.Done()
+		t.wg.Go(func() {
 			t.watchLlamaSwap(ctx, tg.ep)
-		}()
+		})
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 func fillSlots(t *testing.T, q *QueueWrapper, eps ...*domain.Endpoint) {
 	t.Helper()
 	for _, ep := range eps {
-		if _, err := q.Select(context.Background(), []*domain.Endpoint{ep}); err != nil {
+		if _, err := q.Select(t.Context(), []*domain.Endpoint{ep}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -41,7 +41,7 @@ func TestQueue_DownEndpointIsNotHandedToWaiters(t *testing.T) {
 	b := makeEndpoint("b", "http://b:1")
 	fillSlots(t, q, a, b)
 
-	ch := selectAsync(context.Background(), q, []*domain.Endpoint{a, b})
+	ch := selectAsync(t.Context(), q, []*domain.Endpoint{a, b})
 	waitForDepth(t, q, 1)
 
 	q.PurgeDeadEndpoints([]*domain.Endpoint{b}) // a went offline
@@ -60,7 +60,7 @@ func TestQueue_EndpointRecoveredMakesItUsableAgain(t *testing.T) {
 	b := makeEndpoint("b", "http://b:1")
 	fillSlots(t, q, a, b)
 
-	ch := selectAsync(context.Background(), q, []*domain.Endpoint{a, b})
+	ch := selectAsync(t.Context(), q, []*domain.Endpoint{a, b})
 	waitForDepth(t, q, 1)
 	q.PurgeDeadEndpoints([]*domain.Endpoint{b})
 	q.DecrementConnections(a)
@@ -82,13 +82,13 @@ func TestQueue_FreshRoutableCopyClearsDown(t *testing.T) {
 	q.PurgeDeadEndpoints(nil)
 
 	stale := makeEndpoint("a", "http://a:1")
-	if _, err := q.Select(context.Background(), []*domain.Endpoint{stale}); err == nil {
+	if _, err := q.Select(t.Context(), []*domain.Endpoint{stale}); err == nil {
 		t.Fatal("a stale copy of a down endpoint should not get a slot")
 	}
 
 	fresh := makeEndpoint("a", "http://a:1")
 	fresh.LastChecked = time.Now().Add(time.Second)
-	ep, err := q.Select(context.Background(), []*domain.Endpoint{fresh})
+	ep, err := q.Select(t.Context(), []*domain.Endpoint{fresh})
 	if err != nil || ep.URLString != a.URLString {
 		t.Fatalf("fresh copy should be used: %v %v", ep, err)
 	}
@@ -172,7 +172,7 @@ func TestQueue_FailedConnectionSlotIsNotHandedOn(t *testing.T) {
 	b := makeEndpoint("b", "http://b:1")
 	fillSlots(t, q, a, b)
 
-	ch := selectAsync(context.Background(), q, []*domain.Endpoint{a, b})
+	ch := selectAsync(t.Context(), q, []*domain.Endpoint{a, b})
 	waitForDepth(t, q, 1)
 
 	q.EndpointFailed(a)

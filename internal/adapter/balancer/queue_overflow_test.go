@@ -31,7 +31,7 @@ func TestQueue_OverflowEndpointOnlyAfterQueueAfter(t *testing.T) {
 
 	// overflow is free, but a new request hasn't waited long enough for it.
 	start := time.Now()
-	ch := selectAsync(context.Background(), q, eps)
+	ch := selectAsync(t.Context(), q, eps)
 	waitForDepth(t, q, 1)
 
 	// No release comes: the request's own timer has to dispatch it.
@@ -57,7 +57,7 @@ func TestQueue_OverflowAtOnceWhenNoLocalEndpointIsUp(t *testing.T) {
 	eps := []*domain.Endpoint{local, overflow}
 
 	q.EndpointFailed(local)
-	ep, err := q.Select(context.Background(), eps)
+	ep, err := q.Select(t.Context(), eps)
 	if err != nil || ep.URLString != overflow.URLString {
 		t.Fatalf("with local down, overflow should be used at once: %v %v", ep, err)
 	}
@@ -69,7 +69,7 @@ func TestQueue_OverflowWhenLocalGoesDownWhileWaiting(t *testing.T) {
 	eps := []*domain.Endpoint{local, overflow}
 	fillSlots(t, q, local)
 
-	ch := selectAsync(context.Background(), q, eps)
+	ch := selectAsync(t.Context(), q, eps)
 	waitForDepth(t, q, 1)
 	q.PurgeDeadEndpoints([]*domain.Endpoint{overflow})
 	if r := mustReceive(t, ch); r.err != nil || r.endpoint.URLString != overflow.URLString {
@@ -121,7 +121,7 @@ func TestQueue_PinToOverflowCausesNoHoldForNewRequest(t *testing.T) {
 	local, overflow := overflowPair(time.Minute)
 	eps := []*domain.Endpoint{local, overflow}
 	q.SetStickyHold(pins{"conv-1": overflow.URLString}.peek, time.Minute)
-	busy, err := q.Select(context.Background(), []*domain.Endpoint{local})
+	busy, err := q.Select(t.Context(), []*domain.Endpoint{local})
 	if err != nil {
 		t.Fatal(err)
 	}

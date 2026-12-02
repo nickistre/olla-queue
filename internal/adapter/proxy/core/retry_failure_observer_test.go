@@ -54,7 +54,7 @@ func TestExecuteWithRetry_ReportsConnectionFailureBeforeRelease(t *testing.T) {
 			}
 
 			req := httptest.NewRequest(http.MethodPost, "/v1/chat", nil)
-			err := h.ExecuteWithRetry(context.Background(), httptest.NewRecorder(), req,
+			err := h.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), req,
 				[]*domain.Endpoint{namedEndpoint("a"), namedEndpoint("b")}, sel, &ports.RequestStats{}, proxyFunc)
 
 			assert.NoError(t, err)

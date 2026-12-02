@@ -1,7 +1,6 @@
 package balancer
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -133,7 +132,7 @@ func TestQueue_InvalidReadingFallsBackToOwnCounts(t *testing.T) {
 	eps := []*domain.Endpoint{node}
 
 	q.ObserveBusy(node, BackendBusy{Valid: true, Total: 1})
-	ch := selectAsync(context.Background(), q, eps)
+	ch := selectAsync(t.Context(), q, eps)
 	waitForDepth(t, q, 1)
 
 	// The feed dropped: stale outside counts must not keep blocking.
@@ -191,7 +190,7 @@ func TestBusyTracker_LlamaCppSlots(t *testing.T) {
 
 	ep := probeEndpoint("llama", "llamacpp", srv.URL)
 	disc := NewSlotDiscoverer(staticEndpoints(ep), 1, time.Hour, nil)
-	disc.Refresh(context.Background())
+	disc.Refresh(t.Context())
 
 	var s sink
 	bt := NewBusyTracker(disc, s.observe, 20*time.Millisecond)
@@ -215,7 +214,7 @@ func TestBusyTracker_SlotsDisabledReadsAsUnknown(t *testing.T) {
 
 	ep := probeEndpoint("llama", "llamacpp", srv.URL)
 	disc := NewSlotDiscoverer(staticEndpoints(ep), 1, time.Hour, nil)
-	disc.Refresh(context.Background())
+	disc.Refresh(t.Context())
 
 	var s sink
 	bt := NewBusyTracker(disc, s.observe, 20*time.Millisecond)
@@ -251,7 +250,7 @@ func TestBusyTracker_RouterModePerModelWithoutAutoload(t *testing.T) {
 
 	ep := probeEndpoint("router", "llamacpp", srv.URL)
 	disc := NewSlotDiscoverer(staticEndpoints(ep), 1, time.Hour, nil)
-	disc.Refresh(context.Background())
+	disc.Refresh(t.Context())
 
 	var s sink
 	bt := NewBusyTracker(disc, s.observe, 20*time.Millisecond)
@@ -302,7 +301,7 @@ func TestBusyTracker_LlamaSwapFeed(t *testing.T) {
 
 	ep := probeEndpoint("taki", "openai-compatible", srv.URL)
 	disc := NewSlotDiscoverer(staticEndpoints(ep), 1, time.Hour, nil)
-	disc.Refresh(context.Background())
+	disc.Refresh(t.Context())
 
 	var s sink
 	bt := NewBusyTracker(disc, s.observe, 20*time.Millisecond)
@@ -368,7 +367,7 @@ func TestBusyTracker_ModelStatusTriggersRediscovery(t *testing.T) {
 
 	ep := probeEndpoint("taki", "openai-compatible", srv.URL)
 	disc := NewSlotDiscoverer(staticEndpoints(ep), 1, time.Hour, nil)
-	disc.Refresh(context.Background())
+	disc.Refresh(t.Context())
 	if _, ok := disc.ModelSlotList(ep)["qwen-a"]; !ok {
 		t.Fatal("setup: qwen-a should be discovered")
 	}
@@ -460,7 +459,7 @@ func TestQueue_SlotGroupCountsOutsideTraffic(t *testing.T) {
 
 func TestNewBackendRequest_UserAgent(t *testing.T) {
 	ep := makeEndpoint("taki", "http://taki:8080")
-	req, err := newBackendRequest(context.Background(), ep, "/props?model=m")
+	req, err := newBackendRequest(t.Context(), ep, "/props?model=m")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +468,7 @@ func TestNewBackendRequest_UserAgent(t *testing.T) {
 	}
 
 	ep.Headers = map[string]string{"User-Agent": "custom"}
-	req, err = newBackendRequest(context.Background(), ep, "/running")
+	req, err = newBackendRequest(t.Context(), ep, "/running")
 	if err != nil {
 		t.Fatal(err)
 	}

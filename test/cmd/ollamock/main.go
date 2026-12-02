@@ -130,7 +130,7 @@ func parseLoaded(s string) []string {
 // fatal: this is a test fixture, and a typo shows up as a missing model.
 func parseModelSlots(s string) map[string]int {
 	out := map[string]int{}
-	for _, p := range strings.Split(s, ",") {
+	for p := range strings.SplitSeq(s, ",") {
 		name, n, ok := strings.Cut(strings.TrimSpace(p), "=")
 		if !ok || name == "" {
 			continue

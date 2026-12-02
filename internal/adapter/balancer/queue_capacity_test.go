@@ -38,7 +38,7 @@ func TestSlotDiscoverer_LlamaCppProps(t *testing.T) {
 	ep := probeEndpoint("llama", "llamacpp", srv.URL)
 	var changes atomic.Int32
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 0, func() { changes.Add(1) })
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 
 	if n, src := d.Slots(ep); n != 4 || src != SlotSourceDiscovered {
 		t.Fatalf("got %d/%s, want 4/discovered", n, src)
@@ -48,7 +48,7 @@ func TestSlotDiscoverer_LlamaCppProps(t *testing.T) {
 	}
 
 	// An unchanged value must not re-trigger dispatch.
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 	if changes.Load() != 1 {
 		t.Fatalf("onChange fired without a change")
 	}
@@ -82,7 +82,7 @@ func TestSlotDiscoverer_LlamaSwapOnlyProbesReadyModelsWithoutAutoload(t *testing
 
 	ep := probeEndpoint("swap", "openai-compatible", srv.URL)
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 0, nil)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 
 	if n, _ := d.Slots(ep); n != 5 {
 		t.Fatalf("endpoint slots = %d, want 5 (2+3 from ready models)", n)
@@ -137,7 +137,7 @@ func TestSlotDiscoverer_LlamaSwapDoesNotReprobeLoadedModels(t *testing.T) {
 	ep := probeEndpoint("swap", "openai-compatible", srv.URL)
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 0, nil)
 	for range 3 {
-		d.Refresh(context.Background())
+		d.Refresh(t.Context())
 	}
 	if n, _ := d.ModelSlots(ep, "qwen"); n != 2 {
 		t.Fatalf("qwen slots = %d, want 2", n)
@@ -149,7 +149,7 @@ func TestSlotDiscoverer_LlamaSwapDoesNotReprobeLoadedModels(t *testing.T) {
 	// Same model, different cmd (config reload with a new --parallel): re-probe.
 	running.Store(`{"running":[{"model":"qwen","state":"ready","cmd":"llama-server --parallel 4"}]}`)
 	slots.Store("4")
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 	if n, _ := d.ModelSlots(ep, "qwen"); n != 4 || probeCount("qwen") != 2 {
 		t.Fatalf("after cmd change: slots = %d, probes = %d, want 4 / 2", n, probeCount("qwen"))
 	}
@@ -157,10 +157,10 @@ func TestSlotDiscoverer_LlamaSwapDoesNotReprobeLoadedModels(t *testing.T) {
 	// Unloaded, then loaded again with the original cmd: the cache entry went
 	// with the unload, so the reload is probed.
 	running.Store(`{"running":[]}`)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 	running.Store(`{"running":[{"model":"qwen","state":"ready","cmd":"llama-server --parallel 2"}]}`)
 	slots.Store("2")
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 	if n, _ := d.ModelSlots(ep, "qwen"); n != 2 || probeCount("qwen") != 3 {
 		t.Fatalf("after reload: slots = %d, probes = %d, want 2 / 3", n, probeCount("qwen"))
 	}
@@ -169,7 +169,7 @@ func TestSlotDiscoverer_LlamaSwapDoesNotReprobeLoadedModels(t *testing.T) {
 	running.Store(`{"running":[
 		{"model":"qwen","state":"ready","cmd":"llama-server --parallel 2"},
 		{"model":"embed","state":"ready","cmd":"llama-server --embedding"}]}`)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 	if probeCount("qwen") != 3 || probeCount("embed") != 1 {
 		t.Fatalf("probes qwen/embed = %d/%d, want 3/1", probeCount("qwen"), probeCount("embed"))
 	}
@@ -194,8 +194,8 @@ func TestSlotDiscoverer_NoIdentityAlwaysReprobes(t *testing.T) {
 
 	ep := probeEndpoint("swap", "openai-compatible", srv.URL)
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 0, nil)
-	d.Refresh(context.Background())
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
+	d.Refresh(t.Context())
 	if probes.Load() != 2 {
 		t.Fatalf("probes = %d, want 2", probes.Load())
 	}
@@ -223,8 +223,8 @@ func TestSlotDiscoverer_RouterModeCachesByStatusArgs(t *testing.T) {
 
 	ep := probeEndpoint("router", "llamacpp", srv.URL)
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 0, nil)
-	d.Refresh(context.Background())
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
+	d.Refresh(t.Context())
 	if n, _ := d.ModelSlots(ep, "gemma"); n != 4 || probes.Load() != 1 {
 		t.Fatalf("slots = %d, probes = %d, want 4 / 1", n, probes.Load())
 	}
@@ -247,7 +247,7 @@ func TestSlotDiscoverer_FallbacksAndOverrides(t *testing.T) {
 	ollama := probeEndpoint("ollama", "ollama", srv.URL+"/ollama")
 
 	d := NewSlotDiscoverer(staticEndpoints(probed, pinned, ollama), 2, 0, nil)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 
 	if n, src := d.Slots(pinned); n != 8 || src != SlotSourceConfig {
 		t.Fatalf("config override: %d/%s", n, src)
@@ -258,7 +258,7 @@ func TestSlotDiscoverer_FallbacksAndOverrides(t *testing.T) {
 
 	// A failing probe keeps the last known value rather than dropping to default.
 	fail.Store(true)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 	if n, src := d.Slots(probed); n != 3 || src != SlotSourceDiscovered {
 		t.Fatalf("after failed probe: %d/%s", n, src)
 	}
@@ -290,7 +290,7 @@ func TestSlotDiscoverer_LlamaCppRouterModePerModel(t *testing.T) {
 
 	ep := probeEndpoint("router", "llamacpp", srv.URL)
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 0, nil)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 
 	if n, src := d.Slots(ep); n != 5 || src != SlotSourceDiscovered {
 		t.Fatalf("endpoint slots = %d/%s, want 5 discovered", n, src)
@@ -321,7 +321,7 @@ func TestSlotDiscoverer_NothingLoadedClearsStaleModelLimits(t *testing.T) {
 	ep := probeEndpoint("swap", "openai-compatible", srv.URL)
 	var changes atomic.Int32
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 0, func() { changes.Add(1) })
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 	if n, _ := d.ModelSlots(ep, "qwen"); n != 2 {
 		t.Fatalf("qwen slots = %d, want 2", n)
 	}
@@ -329,7 +329,7 @@ func TestSlotDiscoverer_NothingLoadedClearsStaleModelLimits(t *testing.T) {
 	// llama-swap unloaded everything (TTL expiry). The node must fall back to
 	// the default limit, not 0, and qwen's old limit must not linger.
 	running.Store(`{"running":[]}`)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 	if n, src := d.Slots(ep); n != 1 || src != SlotSourceDefault {
 		t.Fatalf("endpoint slots = %d/%s, want default 1", n, src)
 	}
@@ -358,7 +358,7 @@ func TestSlotDiscoverer_ConfigLimitStillGetsPerModelDiscovery(t *testing.T) {
 	ep := probeEndpoint("swap", "openai-compatible", srv.URL)
 	ep.MaxConcurrent = 3
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 0, nil)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 
 	if n, src := d.Slots(ep); n != 3 || src != SlotSourceConfig {
 		t.Fatalf("endpoint slots = %d/%s, want config 3", n, src)
@@ -382,7 +382,7 @@ func TestSlotDiscoverer_PlainModelsListIsNotARouter(t *testing.T) {
 
 	ep := probeEndpoint("vllm-ish", "openai-compatible", srv.URL)
 	d := NewSlotDiscoverer(staticEndpoints(ep), 2, 0, nil)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 	if n, src := d.Slots(ep); n != 2 || src != SlotSourceDefault {
 		t.Fatalf("got %d/%s, want default 2", n, src)
 	}
@@ -408,7 +408,7 @@ func TestSlotDiscoverer_GroupSlotsFromLoadedMembers(t *testing.T) {
 		{Name: "pinned", Models: []string{"gemma*"}, MaxConcurrent: 2},
 	}
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 0, nil)
-	d.Refresh(context.Background())
+	d.Refresh(t.Context())
 
 	for group, want := range map[string]struct {
 		source string
@@ -448,7 +448,7 @@ func TestSlotDiscoverer_PerEndpointRefreshInterval(t *testing.T) {
 	slow := probeEndpoint("slow", "llamacpp", slowSrv.URL)
 	slow.SlotRefreshInterval = 5 * time.Minute
 	d := NewSlotDiscoverer(staticEndpoints(fast, slow), 1, 30*time.Second, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t0 := time.Now()
 	if next := d.refreshDue(ctx, t0); next != 30*time.Second {
@@ -473,7 +473,7 @@ func TestSlotDiscoverer_ShorterEndpointIntervalWakesSooner(t *testing.T) {
 	ep := probeEndpoint("quick", "llamacpp", srv.URL)
 	ep.SlotRefreshInterval = 5 * time.Second
 	d := NewSlotDiscoverer(staticEndpoints(ep), 1, 30*time.Second, nil)
-	if next := d.refreshDue(context.Background(), time.Now()); next != 5*time.Second {
+	if next := d.refreshDue(t.Context(), time.Now()); next != 5*time.Second {
 		t.Fatalf("next = %s, want the endpoint's 5s", next)
 	}
 }
@@ -483,7 +483,7 @@ func TestSlotDiscoverer_DisabledEndpointIsNeverProbed(t *testing.T) {
 	ep := probeEndpoint("remote", "openai-compatible", srv.URL)
 	ep.NoSlotDiscovery = true
 	d := NewSlotDiscoverer(staticEndpoints(ep), 3, 30*time.Second, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	d.Refresh(ctx)
 	d.refreshDue(ctx, time.Now())

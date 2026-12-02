@@ -25,7 +25,7 @@ func TestQueueRefresher_LeavesOriginalProfileAlone(t *testing.T) {
 		return []*domain.Endpoint{refreshEndpoint("http://a:1")}, nil
 	}
 
-	got := (&Application{}).queueRefresher(pr)(context.Background())
+	got := (&Application{}).queueRefresher(pr)(t.Context())
 	if len(got) != 1 {
 		t.Fatalf("got %d endpoints, want 1", len(got))
 	}
@@ -60,7 +60,7 @@ func TestQueueRefresher_KeepsOnlyEndpointsTheRequestCanUse(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.pr.resolveEndpoints = resolve
-			got := (&Application{}).queueRefresher(tc.pr)(context.Background())
+			got := (&Application{}).queueRefresher(tc.pr)(t.Context())
 			if len(got) != 1 || got[0].URLString != tc.want {
 				t.Fatalf("got %v, want only %s", got, tc.want)
 			}
@@ -68,7 +68,7 @@ func TestQueueRefresher_KeepsOnlyEndpointsTheRequestCanUse(t *testing.T) {
 	}
 
 	plain := &proxyRequest{profile: domain.NewRequestProfile("/v1/chat/completions"), resolveEndpoints: resolve}
-	if got := (&Application{}).queueRefresher(plain)(context.Background()); len(got) != 2 {
+	if got := (&Application{}).queueRefresher(plain)(t.Context()); len(got) != 2 {
 		t.Fatalf("no maps: got %d endpoints, want 2", len(got))
 	}
 }

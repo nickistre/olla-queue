@@ -568,7 +568,7 @@ func TestNewStickySessionWrapper_ZeroTTL_NoPanic(t *testing.T) {
 func TestStickyPinnedURLs_DoesNotTouchStats(t *testing.T) {
 	w := makeWrapper(t, defaultStickyConfig())
 	a := makeEndpoint("a", "http://a:1")
-	ctx, _ := injectKey(context.Background(), "k1", "session_header")
+	ctx, _ := injectKey(t.Context(), "k1", "session_header")
 	if _, err := w.Select(ctx, []*domain.Endpoint{a}); err != nil {
 		t.Fatal(err)
 	}

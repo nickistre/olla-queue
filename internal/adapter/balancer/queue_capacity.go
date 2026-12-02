@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -243,9 +244,7 @@ func (d *SlotDiscoverer) ModelSlotList(ep *domain.Endpoint) map[string]int {
 	defer d.mu.RUnlock()
 	models := d.discovered[ep.URLString].models
 	out := make(map[string]int, len(models))
-	for m, n := range models {
-		out[m] = n
-	}
+	maps.Copy(out, models)
 	return out
 }
 
