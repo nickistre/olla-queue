@@ -53,6 +53,10 @@ type Endpoint struct {
 	// AuthHeaderValue is the fully composed header value (e.g. "Bearer tok", "Basic base64(...)").
 	// Never serialised; leaking credentials through logs or status endpoints would be a security issue.
 	AuthHeaderValue string `json:"-"`
+	// ReasoningDialect is the request shape this endpoint reads reasoning
+	// controls in, resolved once at load (see reasoning.ResolveDialect).
+	// "passthrough" or empty leaves request bodies alone.
+	ReasoningDialect string `json:"-"`
 	// SlotGroups partition the endpoint's models for the request queue.
 	SlotGroups    []SlotGroup `json:"-"`
 	LastLatency   time.Duration

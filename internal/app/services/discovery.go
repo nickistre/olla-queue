@@ -45,6 +45,9 @@ type DiscoveryService struct {
 	// modelsUpdatedFn, when set, is called after an endpoint's models are
 	// (re)discovered, so queued requests can gain it as a candidate.
 	modelsUpdatedFn atomic.Pointer[func(*domain.Endpoint)]
+	// reasoningTranslation mirrors proxy.reasoning_translation; endpoints are
+	// given the passthrough dialect when it is off.
+	reasoningTranslation bool
 }
 
 // NewDiscoveryService creates a new discovery service
@@ -55,11 +58,18 @@ func NewDiscoveryService(
 	logger logger.StyledLogger,
 ) *DiscoveryService {
 	return &DiscoveryService{
-		config:         config,
-		registryConfig: registryConfig,
-		statsCollector: statsCollector,
-		logger:         logger,
+		config:               config,
+		registryConfig:       registryConfig,
+		statsCollector:       statsCollector,
+		logger:               logger,
+		reasoningTranslation: true,
 	}
+}
+
+// SetReasoningTranslation carries proxy.reasoning_translation into endpoint
+// loading. Call before Start.
+func (s *DiscoveryService) SetReasoningTranslation(enabled bool) {
+	s.reasoningTranslation = enabled
 }
 
 // Name returns the service name
@@ -98,6 +108,7 @@ func (s *DiscoveryService) loadEndpointRepository(ctx context.Context) error {
 	case "static":
 		staticRepo := discovery.NewStaticEndpointRepository()
 		staticRepo.SetLogger(s.logger)
+		staticRepo.SetReasoningTranslation(s.reasoningTranslation)
 		if err := staticRepo.LoadFromConfig(ctx, s.config.Static.Endpoints); err != nil {
 			return fmt.Errorf("failed to load endpoints from config: %w", err)
 		}
