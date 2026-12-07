@@ -116,7 +116,8 @@ export function slotStatus(
   }
   if (e.health === 'warming') return { status: 'Warming', reason: 'The backend is starting up' };
   if (groupState === 'cold') {
-    return { status: 'Cold', reason: 'No model in this group is loaded; the next request loads one, perhaps by swapping another out' };
+    const where = line.label === '' ? 'on this endpoint' : 'in this group';
+    return { status: 'Cold', reason: `No model ${where} is loaded; the next request loads one, perhaps by swapping another out` };
   }
   return { status: 'Available', reason: 'A slot is free' };
 }
@@ -152,11 +153,12 @@ export function fleetSlots(endpoints: QueueEndpointStats[]): FleetSlots {
 }
 
 /** The table rows for an endpoint: one per slot group, plus one for any
- *  models outside every group; a single endpoint-wide row without groups. */
+ *  models outside every group; a single endpoint-wide row without groups,
+ *  cold when nothing on the endpoint is loaded. */
 export function slotLines(e: QueueEndpointStats): SlotLine[] {
   if (e.groups.length === 0) {
     const line = { label: '', slots: e.slots, in_use: e.in_use, external: e.external };
-    return [{ ...line, slot_source: e.slot_source, models: e.models, ...slotStatus(e, line) }];
+    return [{ ...line, slot_source: e.slot_source, models: e.models, ...slotStatus(e, line, e.state) }];
   }
   const lines: SlotLine[] = e.groups.map((g) => {
     const line = { label: g.name, slots: g.slots, in_use: g.in_use, external: g.external };

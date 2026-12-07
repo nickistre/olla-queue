@@ -98,7 +98,7 @@
       key: 'status_rank',
       label: 'Status',
       sortable: true,
-      title: 'Available: a slot is free · Busy: full, requests wait · Cold: nothing in the group loaded · Offline: failing health checks or a failed connection',
+      title: 'Available: a slot is free · Busy: full, requests wait · Cold: nothing in the group (or endpoint) loaded · Offline: failing health checks or a failed connection',
     },
     { key: 'fill_pct', label: 'Slots in use', sortable: true, num: true, align: 'right' },
     {
