@@ -255,7 +255,7 @@ While the queue is on, the dashboard at `/internal/ui/` shows it in three places
 - **Queue tab:** summary tiles, including "Slots in use" (slots taken across every online endpoint, by Olla and by other clients, with how many rows are full or cold) and "Lost" (queued requests dropped because every endpoint they could use went offline). Below them, the waiting requests and each endpoint's slot usage, including where its limit came from and each model's use against its own limit. An endpoint with slot groups gets one row per group, labelled `endpoint (group)`, plus an `endpoint (ungrouped)` row for models outside every group. Each row has a status:
   - **Available**: a slot is free.
   - **Busy**: every slot is taken, or, for a group, the endpoint's `max_concurrent` is reached. New requests wait.
-  - **Cold**: no model in the group is loaded, so the next request loads one, perhaps by swapping another out.
+  - **Cold**: no model in the group (or, for an endpoint without groups, on the endpoint) is loaded, so the next request loads one, perhaps by swapping another out. Only backends that report what they have loaded (llama-swap, the llama.cpp router) go cold; a single-model llama.cpp server never does.
   - **Warming**: the backend is starting up.
   - **Offline**: failing health checks, or a connection to it failed and no health check has passed since.
   - **Unknown**, **Rate limited**, **Config error**: the matching health status.

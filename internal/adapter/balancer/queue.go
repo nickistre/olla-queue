@@ -1388,17 +1388,35 @@ func (q *QueueWrapper) groupStatsLocked(ep *domain.Endpoint) []QueueGroupStats {
 // the backend tracks loading and none is, so the next request loads one,
 // and "unknown" when the backend doesn't say.
 func (q *QueueWrapper) groupStateLocked(ep *domain.Endpoint, g domain.SlotGroup) string {
-	for model := range q.resolver.ModelSlotList(ep) {
-		if slotGroupOf(ep, model) == g.Name && q.resolver.ModelState(ep, model) == ModelStateLoaded {
-			return GroupStateLoaded
-		}
-	}
 	if len(g.Models) == 0 {
 		return GroupStateUnknown
 	}
+	return q.residentStateLocked(ep, func(model string) bool { return slotGroupOf(ep, model) == g.Name }, g.Models[0])
+}
+
+// stateProbeModel is a name no backend serves, used to ask whether an
+// endpoint tracks loading at all when nothing on it is loaded.
+const stateProbeModel = "*"
+
+// endpointStateLocked is groupStateLocked for the whole endpoint, so an
+// endpoint without slot groups (a llama-swap node with one model at a time)
+// can show cold once its model unloads. A single-model llama.cpp server is
+// always loaded.
+func (q *QueueWrapper) endpointStateLocked(ep *domain.Endpoint) string {
+	return q.residentStateLocked(ep, func(string) bool { return true }, stateProbeModel)
+}
+
+// residentStateLocked is "loaded" when a model member accepts is loaded on ep,
+// else what the backend says about probe, a name it isn't running.
+func (q *QueueWrapper) residentStateLocked(ep *domain.Endpoint, member func(model string) bool, probe string) string {
+	for model := range q.resolver.ModelSlotList(ep) {
+		if member(model) && q.resolver.ModelState(ep, model) == ModelStateLoaded {
+			return GroupStateLoaded
+		}
+	}
 	// No loaded member: ask about one by name. A backend that tracks loading
 	// reports any model it isn't running as cold.
-	switch q.resolver.ModelState(ep, g.Models[0]) {
+	switch q.resolver.ModelState(ep, probe) {
 	case ModelStateCold:
 		return GroupStateCold
 	case ModelStateLoaded:
@@ -1473,6 +1491,9 @@ type QueueEndpointStats struct {
 	Name       string `json:"name"`
 	URL        string `json:"url"`
 	SlotSource string `json:"slot_source"`
+	// State is whether any model is loaded on the endpoint: GroupStateLoaded,
+	// GroupStateCold or GroupStateUnknown, as for a slot group.
+	State string `json:"state"`
 	// Health is the endpoint's health status. The queue only has the copy it
 	// last saw, so the stats handler overwrites it with the live one.
 	Health string            `json:"health"`
@@ -1598,6 +1619,7 @@ func (q *QueueWrapper) Stats() QueueStats {
 			URL:               url,
 			Slots:             slots,
 			SlotSource:        source,
+			State:             q.endpointStateLocked(ep),
 			InUse:             q.inUse[url],
 			Requests:          q.inFlight[url],
 			External:          q.external[url],

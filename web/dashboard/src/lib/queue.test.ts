@@ -75,6 +75,8 @@ describe('parseQueue', () => {
     });
     expect(q?.waiting[0].client_ip).toBe('1.2.3.4');
     expect(parseQueue({ enabled: true, endpoints: [{ name: 'n', slots: 2 }] })?.endpoints[0].models).toEqual([]);
+    expect(parseQueue({ enabled: true, endpoints: [{ name: 'n', state: 'cold' }] })?.endpoints[0].state).toBe('cold');
+    expect(parseQueue({ enabled: true, endpoints: [{ name: 'n' }] })?.endpoints[0].state).toBe('');
     expect(
       parseQueue({ enabled: true, endpoints: [{ name: 'n', models: [{ model: 'q', slots: 2, in_use: 1 }] }] })
         ?.endpoints[0].models[0],
@@ -94,6 +96,7 @@ const endpoint = (o: Partial<QueueEndpointStats> = {}): QueueEndpointStats => ({
   name: 'taki',
   url: 'http://taki:1',
   slot_source: 'discovered',
+  state: '',
   slots: 5,
   in_use: 0,
   requests: 0,
@@ -145,6 +148,27 @@ describe('slotLines', () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ label: '', slots: 5, in_use: 2, status: 'Available' });
     expect(lines[0].models.map((m) => m.model)).toEqual(['m']);
+  });
+
+  it('shows an endpoint without groups as cold when nothing on it is loaded', () => {
+    const [cold] = slotLines(endpoint({ state: 'cold' }));
+    expect(cold).toMatchObject({ label: '', status: 'Cold' });
+    expect(cold.reason).toContain('on this endpoint');
+    expect(slotLines(endpoint({ state: 'loaded' }))[0].status).toBe('Available');
+    expect(slotLines(endpoint({ state: 'unknown' }))[0].status).toBe('Available');
+    // Health and a full endpoint still win over cold.
+    expect(slotLines(endpoint({ state: 'cold', down: true }))[0].status).toBe('Offline');
+    expect(slotLines(endpoint({ state: 'cold', slots: 1, in_use: 1 }))[0].status).toBe('Busy');
+  });
+
+  it('ignores the endpoint state on group rows', () => {
+    const lines = slotLines(
+      endpoint({
+        state: 'cold',
+        groups: [{ name: 'emb', slot_source: 'discovered', state: 'loaded', slots: 4, in_use: 0, external: 0 }],
+      }),
+    );
+    expect(lines.map((l) => l.status)).toEqual(['Available']);
   });
 
   it('is one line per group with its models, then the ungrouped ones', () => {

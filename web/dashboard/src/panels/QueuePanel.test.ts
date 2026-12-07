@@ -233,6 +233,12 @@ describe('QueuePanel slot groups', () => {
     await renderWith(cold, () => expect(queue.data?.endpoints?.[0]?.groups?.[1]?.state).toBe('cold'));
     expect(slotTableRows().map((r) => r[1])).toEqual(['● Available', '● Cold']);
   });
+
+  it('shows an endpoint without groups and nothing loaded as cold', async () => {
+    const nagi = { ...taki.endpoints[0], name: 'nagi', url: 'http://nagi:1', state: 'cold', in_use: 0, groups: [], models: [] };
+    await renderWith({ ...busy, endpoints: [nagi] }, () => expect(queue.data?.endpoints?.[0]?.state).toBe('cold'));
+    expect(slotTableRows().map((r) => r.slice(0, 2))).toEqual([['nagi', '● Cold']]);
+  });
 });
 
 describe('QueuePanel overflow endpoints', () => {

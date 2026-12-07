@@ -281,6 +281,9 @@ export interface QueueEndpointStats {
   name: string;
   url: string;
   slot_source: string;
+  // Whether any model on the endpoint is loaded: 'loaded', 'cold' (a
+  // multi-model node with nothing loaded) or 'unknown'.
+  state: string;
   slots: number;
   // Slots Olla's requests hold: an embeddings batch on llama.cpp holds one per input.
   in_use: number;

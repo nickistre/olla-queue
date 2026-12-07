@@ -2,6 +2,7 @@ package balancer
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -226,6 +227,42 @@ func TestQueue_StatsReportGroupsStateAndDown(t *testing.T) {
 	q.EndpointFailed(node)
 	if !q.Stats().Endpoints[0].Down {
 		t.Fatal("endpoint should report down after a failed connection")
+	}
+}
+
+// An endpoint without slot groups reports whether anything on it is loaded,
+// so the dashboard can show a llama-swap node whose model unloaded as cold.
+// A single-model llama.cpp server is always loaded; a backend that doesn't
+// track loading (or isn't discovered) stays unknown.
+func TestQueue_StatsReportEndpointState(t *testing.T) {
+	swapWarm := makeEndpoint("swap-warm", "http://swap-warm:1")
+	swapCold := makeEndpoint("swap-cold", "http://swap-cold:1")
+	bare := makeEndpoint("bare", "http://bare:1")
+	hosted := makeEndpoint("hosted", "http://hosted:1")
+
+	d := NewSlotDiscoverer(nil, 1, 0, nil)
+	d.discovered[swapWarm.URLString] = discoveredSlots{kind: backendLlamaSwap, total: 1, models: map[string]int{"qwen": 1}}
+	d.discovered[swapCold.URLString] = discoveredSlots{kind: backendLlamaSwap}
+	d.discovered[bare.URLString] = discoveredSlots{kind: backendLlamaCpp, total: 4}
+
+	q := NewQueueWrapper(NewRoundRobinSelector(NewTestStatsCollector()), defaultQueueConfig(), d)
+	t.Cleanup(q.Stop)
+	q.SetEndpointLister(func(context.Context) ([]*domain.Endpoint, error) {
+		return []*domain.Endpoint{swapWarm, swapCold, bare, hosted}, nil
+	})
+
+	got := map[string]string{}
+	for _, ep := range q.Stats().Endpoints {
+		got[ep.Name] = ep.State
+	}
+	want := map[string]string{
+		"swap-warm": GroupStateLoaded,
+		"swap-cold": GroupStateCold,
+		"bare":      GroupStateLoaded,
+		"hosted":    GroupStateUnknown,
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("endpoint states = %v, want %v", got, want)
 	}
 }
 
