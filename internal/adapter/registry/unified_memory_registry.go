@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/puzpuzpuz/xsync/v4"
@@ -25,8 +26,13 @@ type UnifiedMemoryModelRegistry struct {
 	globalUnified     *xsync.Map[string, *domain.UnifiedModel]         // UnifiedID -> UnifiedModel (merged across endpoints)
 	endpoints         *xsync.Map[string, *domain.Endpoint]             // URL -> Endpoint mapping
 	modelEndpointSets *xsync.Map[string, *xsync.Map[string, struct{}]] // ModelID -> Set of endpoint URLs (cached for fast lookup)
-	unificationMutex  sync.Mutex
-	unifyWG           sync.WaitGroup // tracks in-flight unifyModelsAsync goroutines
+	// appliedSeq is the newest registration unified per endpoint. Unification runs
+	// in its own goroutine per call, so an older list can arrive after a newer one
+	// and must not drop the models the newer one reported. Guarded by unificationMutex.
+	appliedSeq       map[string]uint64
+	registerSeq      atomic.Uint64
+	unificationMutex sync.Mutex
+	unifyWG          sync.WaitGroup // tracks in-flight unifyModelsAsync goroutines
 }
 
 // createUnifier runs a factory call and, if it fails, logs and builds the caller's fallback
@@ -112,6 +118,7 @@ func NewUnifiedMemoryModelRegistry(logger logger.StyledLogger, unificationConfig
 		globalUnified:       xsync.NewMap[string, *domain.UnifiedModel](),
 		endpoints:           xsync.NewMap[string, *domain.Endpoint](),
 		modelEndpointSets:   xsync.NewMap[string, *xsync.Map[string, struct{}]](),
+		appliedSeq:          make(map[string]uint64),
 	}
 }
 
@@ -148,8 +155,9 @@ func (r *UnifiedMemoryModelRegistry) RegisterModels(ctx context.Context, endpoin
 	}
 
 	// Then unify them
+	seq := r.registerSeq.Add(1)
 	r.unifyWG.Go(func() {
-		r.unifyModelsAsync(ctx, endpointURL, models)
+		r.unifyModelsAsync(ctx, endpointURL, models, seq)
 	})
 
 	return nil
@@ -163,9 +171,14 @@ func (r *UnifiedMemoryModelRegistry) WaitForUnification() {
 }
 
 // unifyModelsAsync performs model unification in the background
-func (r *UnifiedMemoryModelRegistry) unifyModelsAsync(ctx context.Context, endpointURL string, models []*domain.ModelInfo) {
+func (r *UnifiedMemoryModelRegistry) unifyModelsAsync(ctx context.Context, endpointURL string, models []*domain.ModelInfo, seq uint64) {
 	r.unificationMutex.Lock()
 	defer r.unificationMutex.Unlock()
+
+	if seq < r.appliedSeq[endpointURL] {
+		return
+	}
+	r.appliedSeq[endpointURL] = seq
 
 	// Get or create endpoint object
 	endpoint, exists := r.endpoints.Load(endpointURL)
@@ -224,6 +237,16 @@ func (r *UnifiedMemoryModelRegistry) unifyModelsAsync(ctx context.Context, endpo
 			r.updateEndpointSet(alias.Name, endpointURLs)
 		}
 	}
+
+	// The merge above only adds. A model this endpoint stopped reporting (removed,
+	// or renamed upstream) would keep it as a source until the endpoint itself
+	// went away, so alias resolution kept routing the old name to it.
+	r.globalUnified.Range(func(id string, live *domain.UnifiedModel) bool {
+		if _, reported := modelGroups[id]; !reported {
+			r.dropEndpointFromUnified(id, live, endpointURL)
+		}
+		return true
+	})
 
 	// r.logger.InfoWithEndpoint(" ", endpointUrl, "models", len(unifiedModels))
 }
@@ -430,58 +453,65 @@ func (r *UnifiedMemoryModelRegistry) RemoveEndpoint(ctx context.Context, endpoin
 
 	// Remove endpoint from all unified models
 	r.globalUnified.Range(func(id string, live *domain.UnifiedModel) bool {
-		// Copy-on-write: lock-free readers hold the published pointer, and
-		// RemoveEndpoint shifts elements inside the SourceEndpoints backing array.
-		if live.GetEndpointByURL(endpointURL) == nil {
-			return true
-		}
-		model := live.Clone()
-		// we're capturing model metadata BEFORE mutation to avoid accessing empty slices
-		// when the last endpoint is removed (model.RemoveEndpoint empties SourceEndpoints)
-		sourceEndpoints := make([]domain.SourceEndpoint, len(live.SourceEndpoints))
-		copy(sourceEndpoints, live.SourceEndpoints)
-		aliases := make([]domain.AliasEntry, len(live.Aliases))
-		copy(aliases, live.Aliases)
-
-		if model.RemoveEndpoint(endpointURL) {
-			r.dropBareNameSets(sourceEndpoints)
-			// If no endpoints left, remove the unified model and its cached sets
-			if !model.IsAvailable() {
-				r.globalUnified.Delete(id)
-				// delete cache entries for all model names using captured snapshots
-				r.modelEndpointSets.Delete(id)
-				for _, sourceEndpoint := range sourceEndpoints {
-					r.modelEndpointSets.Delete(sourceEndpoint.NativeName)
-				}
-				for _, alias := range aliases {
-					r.modelEndpointSets.Delete(alias.Name)
-				}
-			} else {
-				// Update the model
-				model.DiskSize = model.GetTotalDiskSize()
-				model.LastSeen = time.Now()
-				r.globalUnified.Store(id, model)
-
-				// update cached endpoint set to reflect the removed endpoint
-				var endpointURLs []string
-				for _, sourceEndpoint := range model.SourceEndpoints {
-					endpointURLs = append(endpointURLs, sourceEndpoint.EndpointURL)
-				}
-
-				// update cache for all model names
-				r.updateEndpointSet(id, endpointURLs)
-				for _, sourceEndpoint := range model.SourceEndpoints {
-					r.updateEndpointSet(sourceEndpoint.NativeName, endpointURLs)
-				}
-				for _, alias := range model.Aliases {
-					r.updateEndpointSet(alias.Name, endpointURLs)
-				}
-			}
-		}
+		r.dropEndpointFromUnified(id, live, endpointURL)
 		return true
 	})
 
 	return nil
+}
+
+// dropEndpointFromUnified removes endpointURL as a source of the published model id,
+// deleting the model once no source is left. Callers hold unificationMutex.
+func (r *UnifiedMemoryModelRegistry) dropEndpointFromUnified(id string, live *domain.UnifiedModel, endpointURL string) {
+	// Copy-on-write: lock-free readers hold the published pointer, and
+	// RemoveEndpoint shifts elements inside the SourceEndpoints backing array.
+	if live.GetEndpointByURL(endpointURL) == nil {
+		return
+	}
+	model := live.Clone()
+	// we're capturing model metadata BEFORE mutation to avoid accessing empty slices
+	// when the last endpoint is removed (model.RemoveEndpoint empties SourceEndpoints)
+	sourceEndpoints := make([]domain.SourceEndpoint, len(live.SourceEndpoints))
+	copy(sourceEndpoints, live.SourceEndpoints)
+	aliases := make([]domain.AliasEntry, len(live.Aliases))
+	copy(aliases, live.Aliases)
+
+	if !model.RemoveEndpoint(endpointURL) {
+		return
+	}
+	r.dropBareNameSets(sourceEndpoints)
+	// If no endpoints left, remove the unified model and its cached sets
+	if !model.IsAvailable() {
+		r.globalUnified.Delete(id)
+		// delete cache entries for all model names using captured snapshots
+		r.modelEndpointSets.Delete(id)
+		for _, sourceEndpoint := range sourceEndpoints {
+			r.modelEndpointSets.Delete(sourceEndpoint.NativeName)
+		}
+		for _, alias := range aliases {
+			r.modelEndpointSets.Delete(alias.Name)
+		}
+		return
+	}
+
+	model.DiskSize = model.GetTotalDiskSize()
+	model.LastSeen = time.Now()
+	r.globalUnified.Store(id, model)
+
+	// update cached endpoint set to reflect the removed endpoint
+	var endpointURLs []string
+	for _, sourceEndpoint := range model.SourceEndpoints {
+		endpointURLs = append(endpointURLs, sourceEndpoint.EndpointURL)
+	}
+
+	// update cache for all model names
+	r.updateEndpointSet(id, endpointURLs)
+	for _, sourceEndpoint := range model.SourceEndpoints {
+		r.updateEndpointSet(sourceEndpoint.NativeName, endpointURLs)
+	}
+	for _, alias := range model.Aliases {
+		r.updateEndpointSet(alias.Name, endpointURLs)
+	}
 }
 
 // dropBareNameSet forgets the cached endpoint set of the bare name "name:latest"

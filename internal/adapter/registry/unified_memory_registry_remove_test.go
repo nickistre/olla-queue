@@ -127,3 +127,117 @@ func TestLifecycleUnifiedRegistry_RemoveEndpointCleansLifecycleUnifier(t *testin
 	assert.Empty(t, all, "lifecycle catalogue must be empty")
 	assert.Nil(t, lu.GetEndpointState("http://a:11434"))
 }
+
+func renameEndpoint(name, raw string) *domain.Endpoint {
+	ep := raceEndpoint(name, raw)
+	// llama-swap style: no digests and no Ollama default-tag rules
+	ep.Type = "openai-compatible"
+	return ep
+}
+
+func registerNames(t *testing.T, r *UnifiedMemoryModelRegistry, ep *domain.Endpoint, names ...string) {
+	t.Helper()
+	models := make([]*domain.ModelInfo, 0, len(names))
+	for _, n := range names {
+		models = append(models, &domain.ModelInfo{Name: n})
+	}
+	require.NoError(t, r.RegisterModelsWithEndpoint(t.Context(), ep, models))
+	r.WaitForUnification()
+}
+
+// A refresh that no longer lists a model must drop the endpoint from it, as
+// RemoveEndpoint would. Otherwise a model renamed upstream keeps resolving to the
+// endpoint under its old name for as long as Olla runs.
+func TestUnifiedRegistry_RefreshDropsModelsNoLongerReported(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sole host", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		r := NewUnifiedMemoryModelRegistry(createTestLogger(), nil, nil, nil)
+		a := renameEndpoint("a", "http://a:8080")
+		registerNames(t, r, a, "short-model")
+		_, err := r.GetUnifiedModel(ctx, "short-model")
+		require.NoError(t, err)
+
+		registerNames(t, r, a, "org/long-model")
+
+		if m, err := r.GetUnifiedModel(ctx, "short-model"); err == nil {
+			t.Errorf("renamed model must be gone, still resolves with endpoints %v", m.SourceEndpoints)
+		}
+		eps, _ := r.GetEndpointsForModel(ctx, "short-model")
+		assert.Empty(t, eps, "the old name must not be offered")
+		eps, err = r.GetEndpointsForModel(ctx, "org/long-model")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"http://a:8080"}, eps)
+	})
+
+	t.Run("one of two hosts", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		r := NewUnifiedMemoryModelRegistry(createTestLogger(), nil, nil, nil)
+		a := renameEndpoint("a", "http://a:8080")
+		b := renameEndpoint("b", "http://b:8080")
+		registerNames(t, r, a, "shared-model")
+		registerNames(t, r, b, "shared-model")
+
+		registerNames(t, r, a, "other-model")
+
+		m, err := r.GetUnifiedModel(ctx, "shared-model")
+		require.NoError(t, err)
+		urls := make([]string, 0, len(m.SourceEndpoints))
+		for _, s := range m.SourceEndpoints {
+			urls = append(urls, s.EndpointURL)
+		}
+		assert.Equal(t, []string{"http://b:8080"}, urls)
+		eps, err := r.GetEndpointsForModel(ctx, "shared-model")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"http://b:8080"}, eps)
+	})
+
+	// The case that split one model into two on the queue dashboard: with the old
+	// name first in the alias, a stale entry won the per-endpoint target, so the
+	// renamed host was sent (and counted under) a name it no longer lists.
+	t.Run("alias follows the rename", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		r := NewUnifiedMemoryModelRegistry(createTestLogger(), nil, nil, nil)
+		a := renameEndpoint("a", "http://a:8080")
+		b := renameEndpoint("b", "http://b:8080")
+		registerNames(t, r, a, "short-model")
+		registerNames(t, r, b, "org/long-model")
+
+		aliases := NewAliasResolver(map[string][]string{
+			"short-model": {"short-model", "org/long-model"},
+		}, createTestLogger())
+		before, err := aliases.ResolveEndpoints(ctx, "short-model", r)
+		require.NoError(t, err)
+		require.Equal(t, "short-model", before["http://a:8080"])
+
+		registerNames(t, r, a, "org/long-model")
+
+		after, err := aliases.ResolveEndpoints(ctx, "short-model", r)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{
+			"http://a:8080": "org/long-model",
+			"http://b:8080": "org/long-model",
+		}, after)
+	})
+
+	// Each registration unifies in its own goroutine. An older list that loses the
+	// race must not drop what the newer one reported.
+	t.Run("older list applied late is ignored", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		r := NewUnifiedMemoryModelRegistry(createTestLogger(), nil, nil, nil)
+		a := renameEndpoint("a", "http://a:8080")
+		r.RegisterEndpoint(a)
+
+		r.unifyModelsAsync(ctx, a.URLString, []*domain.ModelInfo{{Name: "new-model"}}, 2)
+		r.unifyModelsAsync(ctx, a.URLString, []*domain.ModelInfo{}, 1)
+
+		eps, err := r.GetEndpointsForModel(ctx, "new-model")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"http://a:8080"}, eps)
+	})
+}
