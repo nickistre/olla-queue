@@ -226,6 +226,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			PreservePath:          cfg.PreservePath,
 			MaxConcurrent:         cfg.MaxConcurrent,
 			QueueAfter:            cfg.QueueAfter,
+			QueueAfterSkipPinned:  cfg.QueueAfterSkipPinned,
 			SlotRefreshInterval:   cfg.SlotRefreshInterval,
 			NoSlotDiscovery:       cfg.DiscoverSlots != nil && !*cfg.DiscoverSlots,
 			NoSticky:              cfg.StickySessions != nil && !*cfg.StickySessions,

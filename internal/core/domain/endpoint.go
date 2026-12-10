@@ -76,6 +76,9 @@ type Endpoint struct {
 	// NoSticky stops sticky sessions pinning to this endpoint; requests it
 	// serves leave any existing pin in place.
 	NoSticky bool
+	// QueueAfterSkipPinned waives QueueAfter for a request whose live sticky
+	// pin is this endpoint.
+	QueueAfterSkipPinned bool
 	// NoSlotDiscovery turns slot discovery off for this endpoint.
 	NoSlotDiscovery bool
 	PreservePath    bool

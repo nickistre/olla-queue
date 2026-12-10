@@ -574,6 +574,8 @@ func (c *Config) validateQueueAfter(ep EndpointConfig) error {
 	switch d := ep.QueueAfter; {
 	case d < 0:
 		return fmt.Errorf("endpoint %q queue_after must be >= 0 (0 = no delay), got %s", ep.Name, d)
+	case d == 0 && ep.QueueAfterSkipPinned:
+		return fmt.Errorf("endpoint %q queue_after_skip_pinned needs a queue_after to skip", ep.Name)
 	case d == 0:
 		return nil
 	case !c.Proxy.Queue.Enabled:
@@ -630,6 +632,12 @@ func (c *Config) validateQueue() error {
 	}
 	if q.SwapGrace > 0 && q.SwapGrace >= q.WarmFirstMaxWait {
 		return fmt.Errorf("proxy.queue.swap_grace (%s) must be shorter than warm_first_max_wait (%s), which caps it; 0 turns warm-first and the grace off", q.SwapGrace, q.WarmFirstMaxWait)
+	}
+	if q.ColdSwapAfter < 0 {
+		return fmt.Errorf("proxy.queue.cold_swap_after must be >= 0 (0 = off), got %s", q.ColdSwapAfter)
+	}
+	if q.ColdSwapAfter >= q.Timeout {
+		return fmt.Errorf("proxy.queue.cold_swap_after (%s) must be shorter than proxy.queue.timeout (%s), or held requests time out before a cold endpoint can take them", q.ColdSwapAfter, q.Timeout)
 	}
 	if s := c.Proxy.StickySessions.HoldSeconds; s < 0 {
 		return fmt.Errorf("proxy.sticky_sessions.hold_seconds must be >= 0 (0 = never wait), got %d", s)
