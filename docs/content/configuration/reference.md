@@ -331,6 +331,7 @@ Caps in-flight requests per endpoint and holds the overflow in a FIFO queue unti
 | `queue.track_external_load` | bool | `true` | Count slots a backend reports busy with other clients' traffic as taken (llama-swap `/api/events`, llama.cpp `/slots`). Needs `discover_slots` |
 | `queue.warm_first_max_wait` | duration | `10s` | Requests whose model is loaded run before ones that would load or swap a model, until a request has waited this long; then arrival order. `0` = strict arrival order |
 | `queue.swap_grace` | duration | `0s` | After a request for a loaded model finishes, requests that would swap it out wait this long for its next request. Must be shorter than `warm_first_max_wait`, which also caps it. `0` = off |
+| `queue.cold_swap_after` | duration | `0s` | While another up backend has a request's model loaded, backends that would have to load it are left out until the request has waited this long; such cold backends also don't count as a faster `queue_after` tier. A live sticky pin outranks it. See [cold swap hold](../concepts/request-queue.md#cold-swap-hold). Must be shorter than `timeout`. `0` = off |
 | `queue.busy_poll_interval` | duration | `1s` | How often llama.cpp `/slots` is read for external load; llama-swap is watched live instead |
 
 **Environment Variables**: `OLLA_PROXY_QUEUE_ENABLED`, `OLLA_PROXY_QUEUE_MAX_SIZE`, `OLLA_PROXY_QUEUE_TIMEOUT`
@@ -393,7 +394,8 @@ discovery:
 | `static.endpoints[].headers` | map[string]string | No | Custom outbound headers applied on every forwarded request |
 | `static.endpoints[].slot_groups` | list | No | Request queue capacity pools on this endpoint: each `{name, models: [globs], max_concurrent}`. A model joins the first matching group; see [Slot groups](../concepts/request-queue.md#slot-groups) |
 | `static.endpoints[].max_concurrent` | int | No | Request queue slot limit for this endpoint; `0` (default) = discover or use `proxy.queue.default_slots`. Only used when `proxy.queue.enabled` is true |
-| `static.endpoints[].queue_after` | duration | No | Makes this an [overflow endpoint](../concepts/request-queue.md#overflow-endpoints): a request uses it only after waiting this long in the queue, or when no other endpoint for it is up. `0` (default) = no delay. Needs `proxy.queue.enabled`; must be shorter than `proxy.queue.timeout` |
+| `static.endpoints[].queue_after` | duration | No | Makes this an [overflow endpoint](../concepts/request-queue.md#overflow-endpoints): a request uses it only after waiting this long in the queue, or when no up endpoint with a shorter `queue_after` could serve it. `0` (default) = no delay. Needs `proxy.queue.enabled`; must be shorter than `proxy.queue.timeout` |
+| `static.endpoints[].queue_after_skip_pinned` | bool | No | A request whose sticky pin is this endpoint uses it without waiting out `queue_after`. Default `false`. Needs `queue_after` |
 | `static.endpoints[].slot_refresh_interval` | duration | No | Slot discovery interval for this endpoint; `0` (default) = `proxy.queue.slot_refresh_interval` |
 | `static.endpoints[].discover_slots` | bool | No | `false` turns slot discovery (and so external load tracking) off for this endpoint. Unset follows `proxy.queue.discover_slots`; `true` can't turn it on when that is off |
 

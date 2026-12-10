@@ -273,6 +273,12 @@ type QueueConfig struct {
 	// can send its next turn before the swap. Only within WarmFirstMaxWait of
 	// the request's arrival. 0 = off.
 	SwapGrace time.Duration `yaml:"swap_grace"`
+	// ColdSwapAfter keeps a request off endpoints that would have to load its
+	// model while another up candidate already has it loaded, until the
+	// request has waited this long. A cold endpoint left out this way also
+	// stops counting as a shorter-delay alternative for queue_after, so the
+	// warm endpoint's delay is waived. A live sticky pin outranks it. 0 = off.
+	ColdSwapAfter time.Duration `yaml:"cold_swap_after"`
 	// BusyPollInterval is how often llama.cpp /slots is read to see slots busy
 	// with traffic that did not come through this Olla. llama-swap nodes are
 	// watched live through /api/events instead and ignore it.
@@ -380,13 +386,19 @@ type EndpointConfig struct {
 	// 0 = resolve automatically (discovered slots, then queue.default_slots).
 	MaxConcurrent int `yaml:"max_concurrent"`
 	// QueueAfter makes this an overflow endpoint: a request may use it only
-	// once it has waited this long in the queue, or when no endpoint without
-	// a delay is up. 0 = no delay. Needs proxy.queue.
+	// once it has waited this long in the queue, or when no up endpoint with
+	// a shorter queue_after is left. Delays therefore form tiers: with the
+	// shortest tier down, the next one takes requests at once while longer
+	// ones keep their delay. 0 = no delay. Needs proxy.queue.
 	QueueAfter time.Duration `yaml:"queue_after"`
 	// SlotRefreshInterval overrides proxy.queue.slot_refresh_interval for
 	// this endpoint; 0 = the queue-wide value.
 	SlotRefreshInterval time.Duration `yaml:"slot_refresh_interval"`
-	PreservePath        bool          `yaml:"preserve_path"`
+	// QueueAfterSkipPinned lets a request whose live sticky pin is this
+	// endpoint use it without waiting out queue_after, so a conversation
+	// already running here keeps its KV cache. Needs queue_after.
+	QueueAfterSkipPinned bool `yaml:"queue_after_skip_pinned"`
+	PreservePath         bool `yaml:"preserve_path"`
 }
 
 // SlotGroupConfig is one capacity pool on an endpoint. A model joins the first

@@ -149,6 +149,16 @@ The Queue tab tags a request held this way **grace**.
 
 When several backends have room, the request goes to one with its model already loaded. Next come backends that don't report what they have loaded (Ollama, vLLM and others), and last ones that would have to load the model. The configured `load_balancer` (priority, least connections, round robin) then picks among that set.
 
+#### Cold swap hold
+
+That preference only chooses among backends with room. When the backend with the model loaded is busy and another one is free but would have to load the model, the request takes the free one at once and forces a load (and on a swap node, a swap). `proxy.queue.cold_swap_after` (default `0`, off) makes it wait a little for the warm backend first:
+
+- While some up backend has the model loaded, backends that would have to load it are left out until the request has waited `cold_swap_after`. If the warm backend frees up first, the request goes there.
+- Such a cold backend also stops counting as a faster tier for [overflow delays](#overflow-endpoints): a slower endpoint with `queue_after` that has the model loaded takes the request with no delay rather than waiting for the cold one.
+- A live sticky pin outranks it. A pinned request is governed by `sticky_sessions.hold_seconds` instead, so with a longer hold it waits for its pinned backend past `cold_swap_after`.
+- With no backend warm, nothing is held: the request loads the model wherever the other rules send it.
+- Must be shorter than `proxy.queue.timeout`.
+
 ### Overflow endpoints
 
 Some endpoints should only take a request that has already waited a while: a paid or remote OpenAI-compatible service, a slow spare machine, a node shared with other work. Set `queue_after` on the endpoint to make it an overflow endpoint, and `max_concurrent` to cap how much it takes at once:
@@ -175,10 +185,11 @@ proxy:
 ```
 
 - A request may use the endpoint only once it has waited `queue_after` in the queue. Local endpoints serve everything else.
-- It's a last resort. When an old enough request finds both a local endpoint free (even one needing a model swap) and the overflow endpoint free, it goes local.
-- When no endpoint without a delay that could serve the request is up, because all are down or the model exists only on the overflow endpoint, the delay is waived. There is nothing to wait for.
+- It's a last resort. When an old enough request finds both a local endpoint free (even one needing a model swap) and the overflow endpoint free, it goes local. Among several free endpoints with delays, the one with the shortest effective delay wins.
+- Delays form tiers. An endpoint's delay is waived when no up endpoint with a shorter `queue_after` could serve the request, because all are down or the model exists only on the delayed ones: there is nothing faster to wait for. Each tier is waived on its own, so with a fast node (no delay), a slower spare node (`queue_after: 30s`) and a paid service (`queue_after: 5m`), the spare node takes requests at once while the fast node is down, and the paid service still waits its 5 minutes. With both local nodes down the paid service takes requests at once.
+- `queue_after_skip_pinned: true` lets a request whose sticky pin is this endpoint use it with no delay, so a conversation that spilled onto a slower node keeps its KV cache there (with `hold_seconds`, it waits for that node when busy). Unpinned requests still wait out the delay. Needs `queue_after`.
 - A retry after a failed attempt keeps the time it already spent queued.
-- A sticky pin to an overflow endpoint doesn't hold a new request there, so a conversation's next turn returns to a local backend.
+- A sticky pin to an overflow endpoint without `queue_after_skip_pinned` doesn't hold a new request there, so a conversation's next turn returns to a local backend.
 - If the remote service names the model differently, map it with a [model alias](model-aliases.md).
 - `queue_after` needs `proxy.queue.enabled`, and must be shorter than `proxy.queue.timeout`. Both are checked at startup.
 - A hosted service can't report slots. Set `discover_slots: false` on it so the queue doesn't probe it every `slot_refresh_interval`.

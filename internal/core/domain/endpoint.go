@@ -69,6 +69,9 @@ type Endpoint struct {
 	SlotRefreshInterval time.Duration
 	ConsecutiveFailures int
 	BackoffMultiplier   int
+	// QueueAfterSkipPinned waives QueueAfter for a request whose live sticky
+	// pin is this endpoint.
+	QueueAfterSkipPinned bool
 	// NoSlotDiscovery turns slot discovery off for this endpoint.
 	NoSlotDiscovery bool
 	PreservePath    bool

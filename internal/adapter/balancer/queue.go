@@ -366,8 +366,8 @@ func (q *QueueWrapper) Select(ctx context.Context, endpoints []*domain.Endpoint)
 	// leaves no waiter able to use a free slot, so any slot this request can
 	// take now is one no waiter wants. A holding waiter only wants its pinned
 	// endpoint, which it gets first whenever that frees.
-	if free := q.admissibleLocked(ctx, endpoints, stickyKey, holdUntil, since, now); len(free) > 0 {
-		ep, err := q.reserveLocked(ctx, free)
+	if free, v := q.admissibleLocked(ctx, endpoints, stickyKey, holdUntil, since, now); len(free) > 0 {
+		ep, err := q.reserveLocked(v, free)
 		q.mu.Unlock()
 		return ep, err
 	}
@@ -809,9 +809,9 @@ func (q *QueueWrapper) dispatchPassLocked(now time.Time, eligible func(*queueWai
 	for e := q.waiters.Front(); e != nil; {
 		next := e.Next()
 		w := waiterAt(e)
-		if free := q.admissibleLocked(w.ctx, w.candidates, w.stickyKey, w.holdUntil, w.since, now); len(free) > 0 && eligible(w, free) {
+		if free, v := q.admissibleLocked(w.ctx, w.candidates, w.stickyKey, w.holdUntil, w.since, now); len(free) > 0 && eligible(w, free) {
 			pinned, hadPin := q.holdPinLocked(w)
-			ep, err := q.reserveLocked(w.ctx, free)
+			ep, err := q.reserveLocked(v, free)
 			if err == nil && hadPin {
 				q.countHoldLocked(pinned, ep)
 			}
@@ -856,100 +856,159 @@ func (q *QueueWrapper) removeLocked(w *queueWaiter) {
 	}
 }
 
-// admissibleLocked is freeLocked plus swap grace and sticky hold. While a
-// request's hold lasts and its pinned endpoint is one of its candidates, that
-// endpoint is the only one it will take. Once the hold lapses, or the pin is
-// gone or points at an endpoint this request cannot use, any free candidate
-// will do. since is when the request arrived, for the swap grace's age cap.
-func (q *QueueWrapper) admissibleLocked(ctx context.Context, candidates []*domain.Endpoint, stickyKey string, holdUntil, since, now time.Time) []*domain.Endpoint {
+// admissibleLocked is freeLocked plus swap grace, queue_after delays, the cold
+// swap hold and sticky hold. While a request's hold lasts and its pinned
+// endpoint is one of its candidates, that endpoint is the only one it will
+// take. Once the hold lapses, or the pin is gone or points at an endpoint this
+// request cannot use, any free candidate will do. since is when the request
+// arrived, for the age caps. The returned view is the one the result was
+// filtered with, for reserveLocked.
+func (q *QueueWrapper) admissibleLocked(ctx context.Context, candidates []*domain.Endpoint, stickyKey string, holdUntil, since, now time.Time) ([]*domain.Endpoint, delayView) {
 	age := now.Sub(since)
-	free := q.delayedLocked(candidates, q.graceLocked(ctx, q.freeLocked(ctx, candidates), since, now), age)
-	if holdUntil.IsZero() || !now.Before(holdUntil) || q.pinPeek == nil {
-		return free
-	}
-	pinned, ok := q.pinPeek(stickyKey)
-	if !ok {
-		return free
+	v := q.delayViewLocked(ctx, candidates, stickyKey)
+	free := v.coldHeld(v.delayed(q.graceLocked(ctx, q.freeLocked(ctx, candidates), since, now), age), age)
+	if holdUntil.IsZero() || !now.Before(holdUntil) || v.pin == "" {
+		return free, v
 	}
 	// A pin to an overflow endpoint this request can't use yet causes no hold.
 	pinnedIsCandidate := false
-	for _, ep := range q.delayedLocked(candidates, candidates, age) {
-		if ep.URLString == pinned && q.upLocked(ep) {
+	for _, ep := range v.delayed(candidates, age) {
+		if ep.URLString == v.pin && q.upLocked(ep) {
 			pinnedIsCandidate = true
 			break
 		}
 	}
 	if !pinnedIsCandidate {
-		return free
+		return free, v
 	}
 	for _, ep := range free {
-		if ep.URLString == pinned {
-			return []*domain.Endpoint{ep}
+		if ep.URLString == v.pin {
+			return []*domain.Endpoint{ep}, v
 		}
 	}
-	return nil // pinned endpoint busy: wait for it
+	return nil, v // pinned endpoint busy: wait for it
 }
 
-// delayedLocked drops endpoints from eps whose queue_after this request, of
-// age, hasn't waited out yet. The delay is waived when no candidate without
-// one is up: with nothing else to wait for, waiting only delays the answer.
-func (q *QueueWrapper) delayedLocked(candidates, eps []*domain.Endpoint, age time.Duration) []*domain.Endpoint {
-	if !anyDelayed(eps, age) {
-		return eps
+// delayView is one request's view of its candidates' queue_after delays and
+// cold swap hold at one moment, after waivers. Build it under q.mu and use it
+// before releasing the lock.
+type delayView struct {
+	ctx context.Context
+	q   *QueueWrapper
+	// pin is the request's live sticky pin URL, "" without one.
+	pin        string
+	candidates []*domain.Endpoint
+	// warm: some up candidate has the request's model loaded.
+	warm bool
+}
+
+func (q *QueueWrapper) delayViewLocked(ctx context.Context, candidates []*domain.Endpoint, stickyKey string) delayView {
+	v := delayView{q: q, ctx: ctx, candidates: candidates}
+	if stickyKey != "" && q.pinPeek != nil {
+		v.pin, _ = q.pinPeek(stickyKey)
 	}
-	waived := true
 	for _, ep := range candidates {
-		if ep.QueueAfter <= 0 && q.upLocked(ep) {
-			waived = false
+		if q.upLocked(ep) && q.resolver.ModelState(ep, q.modelOf(ctx, ep)) == ModelStateLoaded {
+			v.warm = true
 			break
 		}
 	}
-	if waived {
-		return eps
+	return v
+}
+
+// coldBehindWarm reports whether ep would have to load the model while another
+// up candidate has it loaded, with cold_swap_after on. Such an endpoint is
+// held back (coldHeld) and doesn't count as a shorter queue_after tier (of).
+func (v delayView) coldBehindWarm(ep *domain.Endpoint) bool {
+	return v.q.cfg.ColdSwapAfter > 0 && v.warm &&
+		v.q.resolver.ModelState(ep, v.q.modelOf(v.ctx, ep)) == ModelStateCold
+}
+
+// of is ep's queue_after for this request after waivers. The delay is waived
+// when the request's live pin is ep and ep has queue_after_skip_pinned, and
+// when no up candidate with a shorter queue_after is left to wait for: with
+// the faster tier gone, waiting only delays the answer. Each tier is waived
+// on its own, so a longer delay (paid overflow) survives a shorter one
+// (a slower local node) being waived.
+func (v delayView) of(ep *domain.Endpoint) time.Duration {
+	d := ep.QueueAfter
+	if d <= 0 {
+		return 0
 	}
-	out := eps[:0:0]
+	if ep.QueueAfterSkipPinned && v.pin == ep.URLString {
+		return 0
+	}
+	for _, c := range v.candidates {
+		if c.QueueAfter < d && v.q.upLocked(c) && !v.coldBehindWarm(c) {
+			return d
+		}
+	}
+	return 0
+}
+
+// delayed drops endpoints from eps whose queue_after this request, of age,
+// hasn't waited out yet.
+func (v delayView) delayed(eps []*domain.Endpoint, age time.Duration) []*domain.Endpoint {
+	var out []*domain.Endpoint
 	for _, ep := range eps {
-		if ep.QueueAfter <= age {
+		if v.of(ep) <= age {
 			out = append(out, ep)
 		}
 	}
 	return out
 }
 
-func anyDelayed(eps []*domain.Endpoint, age time.Duration) bool {
+// coldHeld drops cold endpoints from eps while the model is loaded elsewhere
+// and the request is younger than cold_swap_after, so it waits a little for
+// the warm endpoint instead of forcing a load. The pinned endpoint is never
+// held: a live pin outranks the cold rule (sticky hold governs it instead).
+func (v delayView) coldHeld(eps []*domain.Endpoint, age time.Duration) []*domain.Endpoint {
+	if v.q.cfg.ColdSwapAfter <= 0 || age >= v.q.cfg.ColdSwapAfter || !v.warm {
+		return eps
+	}
+	var out []*domain.Endpoint
 	for _, ep := range eps {
-		if ep.QueueAfter > age {
-			return true
+		if ep.URLString == v.pin || !v.coldBehindWarm(ep) {
+			out = append(out, ep)
 		}
 	}
-	return false
+	return out
 }
 
-// lastResort leaves overflow endpoints (queue_after set) out while any other
-// endpoint is free: they relieve a long wait, not share the normal load.
-func lastResort(free []*domain.Endpoint) []*domain.Endpoint {
-	var local []*domain.Endpoint
-	for _, ep := range free {
-		if ep.QueueAfter <= 0 {
-			local = append(local, ep)
-		}
-	}
-	if len(local) == 0 {
+// lastResort keeps the free endpoints in the lowest effective queue_after
+// tier: overflow endpoints relieve a long wait, they don't share the normal
+// load, and a paid tier never competes with a slower local one.
+func (v delayView) lastResort(free []*domain.Endpoint) []*domain.Endpoint {
+	if len(free) < 2 {
 		return free
 	}
-	return local
+	low := v.of(free[0])
+	for _, ep := range free[1:] {
+		low = min(low, v.of(ep))
+	}
+	var out []*domain.Endpoint
+	for _, ep := range free {
+		if v.of(ep) == low {
+			out = append(out, ep)
+		}
+	}
+	return out
 }
 
-// armDelayTimerLocked sets w's timer for the next queue_after boundary among
-// its candidates, if one is still ahead.
+// armDelayTimerLocked sets w's timer for the next queue_after or
+// cold_swap_after boundary, if one is still ahead.
 func (q *QueueWrapper) armDelayTimerLocked(w *queueWaiter, now time.Time) {
 	age := now.Sub(w.since)
 	var next time.Duration
-	for _, ep := range w.candidates {
-		if d := ep.QueueAfter - age; d > 0 && (next == 0 || d < next) {
+	consider := func(d time.Duration) {
+		if d > 0 && (next == 0 || d < next) {
 			next = d
 		}
 	}
+	for _, ep := range w.candidates {
+		consider(ep.QueueAfter - age)
+	}
+	consider(q.cfg.ColdSwapAfter - age)
 	if w.delayTimer != nil {
 		w.delayTimer.Stop()
 		w.delayTimer = nil
@@ -1069,13 +1128,15 @@ func (q *QueueWrapper) preferLoadedLocked(ctx context.Context, free []*domain.En
 }
 
 // reserveLocked lets the inner strategy pick among free endpoints, then claims
-// a slot on the endpoint and on the model. It returns a copy of the endpoint:
+// a slot on the endpoint and on the model. v is the request's delay view the
+// free list was filtered with. It returns a copy of the endpoint:
 // the copy's pointer is unique to this request, so DecrementConnections can
 // find exactly which model slot to release even if callers share endpoint
 // pointers. The proxy path identifies endpoints by name and URL, never by
 // pointer, so the copy is otherwise indistinguishable.
-func (q *QueueWrapper) reserveLocked(ctx context.Context, free []*domain.Endpoint) (*domain.Endpoint, error) {
-	ep, err := q.inner.Select(ctx, q.preferLoadedLocked(ctx, lastResort(free)))
+func (q *QueueWrapper) reserveLocked(v delayView, free []*domain.Endpoint) (*domain.Endpoint, error) {
+	ctx := v.ctx
+	ep, err := q.inner.Select(ctx, q.preferLoadedLocked(ctx, v.lastResort(free)))
 	if err != nil {
 		return nil, err
 	}
@@ -1094,6 +1155,8 @@ func (q *QueueWrapper) reserveLocked(ctx context.Context, free []*domain.Endpoin
 		q.groupInUse[k] += res.weight
 		q.groupInFlight[k]++
 	}
+	// Counted per endpoint whether or not the delay was waived, so paid
+	// traffic during a local outage still shows.
 	if ep.QueueAfter > 0 {
 		q.overflowed[res.url]++
 		q.stats.overflowed.Add(1)
@@ -1336,15 +1399,15 @@ func (q *QueueWrapper) modelStatsLocked(ep *domain.Endpoint) []QueueModelStats {
 
 // holdingLocked reports whether w is waiting for its busy pinned endpoint.
 func (q *QueueWrapper) holdingLocked(w *queueWaiter, now time.Time) bool {
-	if w.holdUntil.IsZero() || !now.Before(w.holdUntil) || q.pinPeek == nil {
+	if w.holdUntil.IsZero() || !now.Before(w.holdUntil) {
 		return false
 	}
-	pinned, ok := q.pinPeek(w.stickyKey)
-	if !ok {
+	v := q.delayViewLocked(w.ctx, w.candidates, w.stickyKey)
+	if v.pin == "" {
 		return false
 	}
-	for _, ep := range q.delayedLocked(w.candidates, w.candidates, now.Sub(w.since)) {
-		if ep.URLString == pinned {
+	for _, ep := range v.delayed(w.candidates, now.Sub(w.since)) {
+		if ep.URLString == v.pin {
 			return true
 		}
 	}

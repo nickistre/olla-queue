@@ -1691,6 +1691,27 @@ func TestQueueConfig_Validate(t *testing.T) {
 			c.Proxy.Queue.Enabled = true
 			c.Discovery.Static.Endpoints[0].QueueAfter = time.Second
 		}},
+		{name: "queue_after_skip_pinned without queue_after", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Discovery.Static.Endpoints[0].QueueAfterSkipPinned = true
+		}},
+		{name: "queue_after_skip_pinned with queue_after", modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Discovery.Static.Endpoints[0].QueueAfter = time.Second
+			c.Discovery.Static.Endpoints[0].QueueAfterSkipPinned = true
+		}},
+		{name: "negative cold_swap_after", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.ColdSwapAfter = -time.Second
+		}},
+		{name: "cold_swap_after not shorter than queue timeout", wantErr: true, modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.ColdSwapAfter = c.Proxy.Queue.Timeout
+		}},
+		{name: "cold_swap_after under queue timeout", modify: func(c *Config) {
+			c.Proxy.Queue.Enabled = true
+			c.Proxy.Queue.ColdSwapAfter = time.Second
+		}},
 		{name: "negative endpoint slot_refresh_interval", wantErr: true, modify: func(c *Config) {
 			c.Discovery.Static.Endpoints[0].SlotRefreshInterval = -time.Second
 		}},

@@ -378,9 +378,9 @@ func (s *ProxyServiceWrapper) applyQueue() {
 	})
 	if s.stickyWrapper != nil {
 		qw.SetPinLookup(s.stickyWrapper.PinnedURLs)
-		if hold := s.config.StickySessions.HoldSeconds; hold > 0 {
-			qw.SetStickyHold(s.stickyWrapper.Peek, time.Duration(hold)*time.Second)
-		}
+		// The pin peek is wired even with holding off (hold 0): an endpoint's
+		// queue_after_skip_pinned reads it too.
+		qw.SetStickyHold(s.stickyWrapper.Peek, time.Duration(max(s.config.StickySessions.HoldSeconds, 0))*time.Second)
 	}
 	if s.endpointRepo != nil {
 		qw.SetEndpointLister(s.endpointRepo.GetAll)
